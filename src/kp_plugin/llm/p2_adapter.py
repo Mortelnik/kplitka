@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from math import isfinite
 from typing import Any
@@ -36,6 +37,7 @@ class P2Settings(BaseModel):
     price_snapshot_id: str | None = None
     p2_implementation: str | None = None
     currency: str | None = None
+    as_of: str | None = None
     client_tenure_years: Decimal = Decimal(0)
     requested_discount: Decimal = Decimal(0)
     trusted_inputs: bool = False
@@ -138,6 +140,14 @@ def prepare_p2_invocation(needs: CustomerNeeds, selection: SelectionResult, prof
         if row.get("status") != "active" or row.get("unit") != "т":
             raise ValueError("inactive_or_unsupported_catalog_row")
         _decimal(row.get("container_capacity_tons"), "container_capacity_tons", positive=True)
+
+    if settings.as_of is None:
+        raise ValueError("missing_calculation_date_for_price_validity")
+    try:
+        calc_date = date.fromisoformat(settings.as_of)
+    except ValueError as exc:
+        raise ValueError("invalid_calculation_date") from exc
+    price_periods = {}
     for identifier, row in prices.items():
         if (not isinstance(identifier, str) or not identifier.strip() or not isinstance(row, dict)
                 or row.get("product_id") != identifier or not isinstance(row.get("source_ref"), str)
@@ -149,9 +159,29 @@ def prepare_p2_invocation(needs: CustomerNeeds, selection: SelectionResult, prof
             if not isinstance(row.get(field), (str, Decimal)):
                 raise TypeError(f"unsupported_price_type:{field}")
             _decimal(row[field], field)
+
+        v_from, v_to = row.get("valid_from"), row.get("valid_to")
+        if v_from is None or v_to is None or v_from == "" or v_to == "":
+            raise ValueError("missing_price_validity_dates")
+        if not isinstance(v_from, str) or not isinstance(v_to, str):
+            raise TypeError("invalid_price_validity_dates")
+        if not v_from.strip() or not v_to.strip():
+            raise ValueError("missing_price_validity_dates")
+        try:
+            d_from = date.fromisoformat(v_from.strip())
+            d_to = date.fromisoformat(v_to.strip())
+        except ValueError as exc:
+            raise ValueError("invalid_price_validity_dates") from exc
+        if d_from > d_to:
+            raise ValueError("invalid_price_validity_dates")
+        price_periods[identifier] = (d_from, d_to)
+
     row, price = catalog.get(product.product_id), prices.get(product.product_id)
     if row is None or price is None or row["name"] != product.name:
         raise ValueError("selected_product_data_mismatch")
+    d_from, d_to = price_periods[product.product_id]
+    if not d_from <= calc_date <= d_to:
+        raise ValueError("price_not_valid_on_calculation_date")
     discounts = rules.get("discounts")
     if not isinstance(discounts, dict) or not isinstance(discounts.get("rules"), list):
         raise TypeError("invalid_discount_structure")

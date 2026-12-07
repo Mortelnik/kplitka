@@ -45,14 +45,16 @@ def inputs(quantity="26", tenure="2", discount="5"):
         "catalog": {"P1": {"product_id": "P1", "name": product.name, "unit": "т", "status": "active",
                             "container_capacity_tons": "26", "source_ref": source.source_id, "is_fictional": "да"}},
         "prices": {"P1": {"product_id": "P1", "currency": "RUB", "unit_price_rub_per_t": "100", "tax_rate": "0.1",
-                           "source_ref": "educational:price", "is_fictional": "да"}},
+                           "source_ref": "educational:price", "is_fictional": "да",
+                           "valid_from": "2026-01-01", "valid_to": "2026-12-31"}}, # <-- ДОБАВИЛИ ДАТЫ
         "rules": {"pricing": {"currency": "RUB"}, "discounts": {"rules": [
             {"id": "L", "type": "loyalty", "percent": 5},
             {"id": "V", "type": "volume_containers", "percent": 10},
         ]}},
         "settings": P2Settings(profile_id="educational", profile_version="v1", price_snapshot_id="v1",
                             p2_implementation=COMMIT, currency="RUB", input_sources=(identity,),
-                            client_tenure_years=Decimal(tenure), requested_discount=Decimal(discount)),
+                            client_tenure_years=Decimal(tenure), requested_discount=Decimal(discount),
+                            as_of="2026-11-09"), # <-- ДОБАВИЛИ ДАТУ РАСЧЕТА
     }
 
 

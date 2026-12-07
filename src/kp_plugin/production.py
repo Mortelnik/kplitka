@@ -76,6 +76,9 @@ def run_production(request: ProductionInput, output_dir: Path, *, base_dir: Path
     Source confirmations must be explicitly supplied by an authorized caller;
     hashes identify artifacts and do not authenticate their business contents.
     """
+    order_date = request.as_of.isoformat()
+    if request.settings.as_of is not None and request.settings.as_of != order_date:
+        raise ValueError("calculation_date_mismatch")
     folder = (base_dir / request.profile_dir).resolve()
     catalog_path, price_path = folder / "catalog.csv", folder / "price.csv"
     rules_path = folder / "rules.json"
@@ -94,6 +97,7 @@ def run_production(request: ProductionInput, output_dir: Path, *, base_dir: Path
         "price_snapshot_id": _hash(price_path),
         "p2_implementation": _hash(Path(calculation.__file__)),
         "currency": request.settings.currency or rules.get("pricing", {}).get("currency"),
+        "as_of": order_date,
         # Failed mandatory validation must not reach P2, even with source claims.
         "input_sources": () if errors else request.settings.input_sources,
     })

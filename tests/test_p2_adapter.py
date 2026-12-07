@@ -267,9 +267,68 @@ def test_f5_expired_price_blocks_calculation():
     # Делаем цену просроченной (2020 год)
     data["prices"]["P1"]["valid_from"] = "2020-01-01"
     data["prices"]["P1"]["valid_to"] = "2020-12-31"
-    
+
     result = run_p2(**data, calculate_offer=calculate_offer)
-    
+
     # Программа должна выдать ошибку, а не посчитать!
     assert not result.successful_calculation
     assert "price_not_valid_on_calculation_date" in result.diagnostics[0]
+
+
+@pytest.mark.parametrize("as_of", ["2026-01-01", "2026-12-31"])
+def test_price_validity_boundaries_are_inclusive(as_of):
+    data = bundle()
+    data["settings"] = data["settings"].model_copy(update={"as_of": as_of})
+    result = run_p2(**data, calculate_offer=calculate_offer)
+    assert result.successful_calculation, result.diagnostics
+
+
+@pytest.mark.parametrize("start,end", [("2020-01-01", "2020-12-31"), ("2027-01-01", "2027-12-31")])
+def test_unselected_historical_or_future_price_does_not_block_selected_price(start, end):
+    data = bundle()
+    data["catalog"]["P2"] = {**data["catalog"]["P1"], "product_id": "P2", "name": "Другой товар"}
+    data["prices"]["P2"] = {**data["prices"]["P1"], "product_id": "P2", "valid_from": start, "valid_to": end}
+    result = run_p2(**data, calculate_offer=calculate_offer)
+    assert result.successful_calculation, result.diagnostics
+    assert result.invocation.product_id == "P1"
+
+
+@pytest.mark.parametrize("selected", [True, False])
+@pytest.mark.parametrize("start,end,error", [
+    (None, "2026-12-31", "missing_price_validity_dates"),
+    ("2026-01-01", " ", "missing_price_validity_dates"),
+    ("2026-12-31", "2026-01-01", "invalid_price_validity_dates"),
+    ("2026-02-30", "2026-12-31", "invalid_price_validity_dates"),
+    (20260101, "2026-12-31", "invalid_price_validity_dates"),
+])
+def test_malformed_price_period_refuses_execution_even_when_unselected(selected, start, end, error):
+    data = bundle()
+    identifier = "P1" if selected else "P2"
+    data["prices"][identifier] = {**data["prices"]["P1"], "product_id": identifier,
+                                  "valid_from": start, "valid_to": end}
+
+    def forbidden(**kwargs):
+        pytest.fail("Malformed price dates must not reach P2")
+
+    result = run_p2(**data, calculate_offer=forbidden)
+    assert not result.successful_calculation
+    assert result.diagnostics == (error,)
+
+
+@pytest.mark.parametrize("as_of,error", [(None, "missing_calculation_date_for_price_validity"),
+                                        ("2026-02-30", "invalid_calculation_date")])
+def test_missing_or_invalid_calculation_date_refuses_execution(as_of, error):
+    data = bundle()
+    data["settings"] = data["settings"].model_copy(update={"as_of": as_of})
+    result = run_p2(**data, calculate_offer=calculate_offer)
+    assert not result.successful_calculation and result.diagnostics == (error,)
+
+
+def test_changed_order_date_invalidates_calculation_evidence():
+    data = bundle()
+    result = run_p2(**data, calculate_offer=calculate_offer)
+    assert result.evidence is not None
+    data["settings"] = data["settings"].model_copy(update={"as_of": "2026-11-10"})
+    current = prepare_p2_invocation(**data)
+    assert current.fingerprint != result.invocation.fingerprint
+    assert result.evidence_for(current) is None

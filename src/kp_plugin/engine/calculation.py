@@ -6,7 +6,7 @@ from decimal import ROUND_HALF_UP, Decimal
 def calculate_offer(product_id, quantity_tons, catalog, prices, rules, client_tenure_years=0, requested_discount=0):
     product = catalog.get(product_id)
     price_info = prices.get(product_id)
-    
+
     if not product:
         return "Ошибка: Продукт не найден в каталоге"
     if not price_info:
@@ -15,7 +15,7 @@ def calculate_offer(product_id, quantity_tons, catalog, prices, rules, client_te
     quantity = Decimal(str(quantity_tons))
     price_per_ton = Decimal(price_info['unit_price_rub_per_t'])
     tax_rate = Decimal(price_info.get('tax_rate', '0'))
-    
+
     # --- F3: проверка tax_included ---
     tax_included_raw = str(price_info.get('tax_included', 'нет')).strip().lower()
     if tax_included_raw in ('да', 'true', '1', 'yes'):
@@ -27,10 +27,10 @@ def calculate_offer(product_id, quantity_tons, catalog, prices, rules, client_te
 
     capacity = Decimal(product['container_capacity_tons'])
 
-    containers = math.floor(quantity / capacity) 
+    containers = math.floor(quantity / capacity)
     pickup_tons = quantity - (containers * capacity)
     base_amount = price_per_ton * quantity
-    
+
     applicable_discounts = []
 
     if containers == 0:
@@ -40,12 +40,12 @@ def calculate_offer(product_id, quantity_tons, catalog, prices, rules, client_te
         for rule in rules['discounts']['rules']:
             rule_type = rule.get('type')
             rule_id = rule.get('id')
-            
+
             if 'percent' not in rule or not isinstance(rule['percent'], (int, float)):
                 continue
-                
+
             percent = Decimal(str(rule['percent'])) / Decimal(100)
-            
+
             if percent > 0:
                 if rule_type == 'volume_containers' and containers >= 5:
                     applicable_discounts.append((percent, f"{rule_id} (от 5 контейнеров)"))
@@ -63,9 +63,14 @@ def calculate_offer(product_id, quantity_tons, catalog, prices, rules, client_te
     if req_disc_decimal > discount_percent:
         return f"Ошибка: Запрошенная скидка {requested_discount}% превышает допустимый лимит ({discount_percent * 100}%)"
 
-    discount_amount = base_amount * discount_percent
-    amount_after_discount = base_amount - discount_amount
-    
+    def round_money(value):
+        return value.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+    # M2: each following component uses the preceding rounded money values.
+    r_base = round_money(base_amount)
+    r_discount = round_money(r_base * discount_percent)
+    amount_after_discount = r_base - r_discount
+
     # --- F3: Логика НДС ---
     if tax_included:
         # Налог уже включен в цену, выделяем его формулой
@@ -74,18 +79,12 @@ def calculate_offer(product_id, quantity_tons, catalog, prices, rules, client_te
         # Налог начисляется сверху
         tax_amount = amount_after_discount * tax_rate
 
-    def round_money(value):
-        return value.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
-
-    # --- F6: Округляем компоненты, потом считаем total ---
-    r_base = round_money(base_amount)
-    r_discount = round_money(discount_amount)
     r_tax = round_money(tax_amount)
-    
+
     if tax_included:
-        r_total = r_base - r_discount
+        r_total = amount_after_discount
     else:
-        r_total = r_base - r_discount + r_tax
+        r_total = amount_after_discount + r_tax
 
     return {
         "product": product['name'],

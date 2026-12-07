@@ -42,7 +42,8 @@ def payload(tmp_path):
                  status="active", source_ref="TEST ONLY stock", is_fictional="да", actual_date="2026-11-09")
     write_csv(folder / "warehouse_stock.csv", [stock])
     write_csv(folder / "price.csv", [{"product_id": "P1", "unit_price_rub_per_t": "100",
-                                     "tax_rate": "0.1", "currency": "RUB", "source_ref": "TEST ONLY price"}])
+                                     "tax_rate": "0.1", "currency": "RUB", "source_ref": "TEST ONLY price",
+                                     "valid_from": "2026-01-01", "valid_to": "2026-12-31"}])
     (folder / "rules.json").write_text(json.dumps({"pricing": {"currency": "RUB"},
                                                   "discounts": {"rules": []}}), encoding="utf-8")
     profile = load_p4_catalog(folder / "catalog.csv", folder / "warehouse_stock.csv",
@@ -58,13 +59,17 @@ def run(payload, tmp_path):
                                      tmp_path / "output", base_dir=tmp_path)
 
 
-def test_real_p2_executes_but_commercial_gate_stays_closed(payload, tmp_path, monkeypatch):
+@pytest.mark.parametrize("settings_date", [None, "2026-11-09"])
+def test_real_p2_executes_but_commercial_gate_stays_closed(payload, tmp_path, monkeypatch, settings_date):
+    if settings_date is not None:
+        payload["settings"]["as_of"] = settings_date
     assert production.calculate_offer is calculate_offer
     actual = production.run_flow
     calls = []
 
     def observed(*args, **kwargs):
         assert kwargs["calculate_offer"] is calculate_offer
+        assert kwargs["settings"].as_of == payload["as_of"]
         flow = actual(*args, **kwargs)
         calls.append(flow)
         return flow
@@ -83,6 +88,40 @@ def test_real_p2_executes_but_commercial_gate_stays_closed(payload, tmp_path, mo
     saved = json.loads(Path(result["summary_path"]).read_text(encoding="utf-8"))
     assert saved["calculation"]["total"] == "275.00"
     assert saved["p2_implementation"].startswith("sha256:")
+
+
+def test_conflicting_price_date_refuses_expired_price_before_execution(payload, tmp_path, monkeypatch):
+    payload["settings"]["as_of"] = "2020-11-09"
+    price_path = Path(payload["profile_dir"]) / "price.csv"
+    with price_path.open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    rows[0].update(valid_from="2020-01-01", valid_to="2020-12-31")
+    write_csv(price_path, rows)
+
+    def forbidden(**kwargs):
+        pytest.fail("A conflicting date must not execute P2")
+
+    monkeypatch.setattr(production, "calculate_offer", forbidden)
+    with pytest.raises(ValueError, match="calculation_date_mismatch"):
+        run(payload, tmp_path)
+    assert not (tmp_path / "output").exists()
+
+
+def test_expired_price_refused_using_top_level_order_date(payload, tmp_path, monkeypatch):
+    price_path = Path(payload["profile_dir"]) / "price.csv"
+    with price_path.open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    rows[0].update(valid_from="2020-01-01", valid_to="2020-12-31")
+    write_csv(price_path, rows)
+
+    def forbidden(**kwargs):
+        pytest.fail("An expired price must not execute P2")
+
+    monkeypatch.setattr(production, "calculate_offer", forbidden)
+    result = run(payload, tmp_path)
+    assert result["calculation_diagnostics"] == ["price_not_valid_on_calculation_date"]
+    assert result["calculation"] is None and not result["successful_calculation"]
+    assert result["gate_status"] == "INTERNAL_DRAFT" and result["client_offer"] is False
 
 
 @pytest.mark.parametrize("change", ["source", "quantity", "rules"])
@@ -187,7 +226,7 @@ def test_committed_positive_demo_matches_existing_fixture_and_runs(payload, tmp_
 
 @pytest.mark.parametrize("filename,contents,error_type", [
     ("catalog.csv", "name\nУчебный товар\n", "KeyError"),
-    ("price.csv", "unit_price_rub_per_t\n100\n", "KeyError"),
+    ("price.csv", "unit_price_rub_per_t\n100\n", "ValueError"),
     ("warehouse_stock.csv", "product_id\nP1\n", "P4DataError"),
     ("rules.json", "[]", "AttributeError"),
 ])
@@ -207,6 +246,8 @@ def test_skill_invalid_profile_returns_json_without_touching_results(payload, tm
     assert error["error"]
     if error_type == "KeyError":
         assert "product_id" in error["error"]
+    if filename == "price.csv":
+        assert "product_id" in error["error"] and "строка 2" in error["error"]
     assert "document_path" not in error
     assert file_snapshot(output) == before
 

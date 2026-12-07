@@ -26,13 +26,14 @@ def bundle():
         "catalog": {"P1": {"product_id": "P1", "name": product.name, "unit": "т", "status": "active",
                            "container_capacity_tons": "26", "source_ref": source.source_id, "is_fictional": "нет"}},
         "prices": {"P1": {"product_id": "P1", "currency": "RUB", "unit_price_rub_per_t": "100",
-                          "tax_rate": "0.1", "source_ref": "test-price", "is_fictional": "нет"}},
+                          "tax_rate": "0.1", "source_ref": "test-price", "is_fictional": "нет",
+                          "valid_from": "2026-01-01", "valid_to": "2026-12-31"}},
         "rules": {"pricing": {"currency": "RUB"}, "discounts": {"rules": [
             {"id": "test-loyalty", "type": "loyalty", "percent": 5},
         ]}},
         "settings": P2Settings(profile_id="fixture-company", profile_version="v1", price_snapshot_id="prices-v1",
                                p2_implementation="fixture:NOT-REAL-P2", currency="RUB", trusted_inputs=True,
-                               input_sources=(confirmed,)),
+                               input_sources=(confirmed,), as_of="2026-11-09"), # <-- ТЕПЕРЬ СТРОКА
     }
 
 
@@ -259,3 +260,16 @@ def test_delivery_zero_without_source_does_not_become_known() -> None:
     assert not result.complete_delivery_cost
     assert result.evidence.cost.delivery_cost is None
     assert "delivery" in result.evidence.cost.unknown_components
+
+
+def test_f5_expired_price_blocks_calculation():
+    data = bundle()
+    # Делаем цену просроченной (2020 год)
+    data["prices"]["P1"]["valid_from"] = "2020-01-01"
+    data["prices"]["P1"]["valid_to"] = "2020-12-31"
+    
+    result = run_p2(**data, calculate_offer=calculate_offer)
+    
+    # Программа должна выдать ошибку, а не посчитать!
+    assert not result.successful_calculation
+    assert "price_not_valid_on_calculation_date" in result.diagnostics[0]

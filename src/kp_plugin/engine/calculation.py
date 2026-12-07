@@ -1,5 +1,4 @@
-"""Р2.4: расчёт — Decimal, скидки (D-01..D-03), НДС по ставке позиции, явные точки округления."""
-"""Р2.4: расчёт — Decimal, скидки (D-01..D-03), НДС по ставке позиции, явные точки округления."""
+"""Р2.4: расчёт — Decimal, скидки, НДС (F3), явные точки округления (F6)."""
 import math
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -15,7 +14,17 @@ def calculate_offer(product_id, quantity_tons, catalog, prices, rules, client_te
 
     quantity = Decimal(str(quantity_tons))
     price_per_ton = Decimal(price_info['unit_price_rub_per_t'])
-    tax_rate = Decimal(price_info['tax_rate'])
+    tax_rate = Decimal(price_info.get('tax_rate', '0'))
+    
+    # --- F3: проверка tax_included ---
+    tax_included_raw = str(price_info.get('tax_included', 'нет')).strip().lower()
+    if tax_included_raw in ('да', 'true', '1', 'yes'):
+        tax_included = True
+    elif tax_included_raw in ('нет', 'false', '0', 'no', ''):
+        tax_included = False
+    else:
+        return f"Ошибка: Неизвестное значение tax_included='{tax_included_raw}'"
+
     capacity = Decimal(product['container_capacity_tons'])
 
     containers = math.floor(quantity / capacity) 
@@ -38,7 +47,6 @@ def calculate_offer(product_id, quantity_tons, catalog, prices, rules, client_te
             percent = Decimal(str(rule['percent'])) / Decimal(100)
             
             if percent > 0:
-                # Объединили if, чтобы Lint был доволен
                 if rule_type == 'volume_containers' and containers >= 5:
                     applicable_discounts.append((percent, f"{rule_id} (от 5 контейнеров)"))
                 elif rule_type == 'loyalty' and client_tenure_years >= 1:
@@ -57,11 +65,27 @@ def calculate_offer(product_id, quantity_tons, catalog, prices, rules, client_te
 
     discount_amount = base_amount * discount_percent
     amount_after_discount = base_amount - discount_amount
-    tax_amount = amount_after_discount * tax_rate
-    total = amount_after_discount + tax_amount
+    
+    # --- F3: Логика НДС ---
+    if tax_included:
+        # Налог уже включен в цену, выделяем его формулой
+        tax_amount = amount_after_discount * tax_rate / (Decimal(1) + tax_rate)
+    else:
+        # Налог начисляется сверху
+        tax_amount = amount_after_discount * tax_rate
 
     def round_money(value):
         return value.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+    # --- F6: Округляем компоненты, потом считаем total ---
+    r_base = round_money(base_amount)
+    r_discount = round_money(discount_amount)
+    r_tax = round_money(tax_amount)
+    
+    if tax_included:
+        r_total = r_base - r_discount
+    else:
+        r_total = r_base - r_discount + r_tax
 
     return {
         "product": product['name'],
@@ -69,9 +93,9 @@ def calculate_offer(product_id, quantity_tons, catalog, prices, rules, client_te
         "price_source": price_info['source_ref'],
         "containers": containers,
         "pickup_tons": float(pickup_tons),
-        "base_amount": round_money(base_amount),
+        "base_amount": r_base,
         "discount_rule": applied_rule,
-        "discount_amount": round_money(discount_amount),
-        "tax": round_money(tax_amount),
-        "total": round_money(total)
+        "discount_amount": r_discount,
+        "tax": r_tax,
+        "total": r_total
     }

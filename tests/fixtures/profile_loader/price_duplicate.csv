@@ -1,0 +1,3 @@
+price_id,product_id,unit_price_rub_per_t,currency,tax_rate,tax_included,valid_from,valid_to,source_ref
+PR-001,P1,100,RUB,0.1,нет,2026-10-01,2026-12-31,price_v1
+PR-002,P1,1,RUB,0.1,нет,2026-10-01,2026-12-31,price_v1

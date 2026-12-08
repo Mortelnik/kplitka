@@ -145,13 +145,196 @@ def _numeric_evidence_in_text(raw_text: str, value: Any) -> bool:
     return False
 
 
-def _normalize_tokens(value: str) -> set[str]:
-    raw_tokens = re.findall(r"[A-Za-zА-Яа-я0-9]+", value.lower())
-    tokens: set[str] = set()
-    for token in raw_tokens:
-        stem = re.sub(r"[уеыаоэяию]$", "", token)
-        tokens.add(stem or token)
-    return tokens
+_RUSSIAN_ENDINGS = (
+    "иями", "ями", "ами", "ого", "ему", "ому", "его", "ыми", "ими",
+    "иях", "иях", "ьями", "иями", "ями", "ами", "ией", "ией", "ием",
+    "ьям", "ами", "ями", "ого", "ему", "ому", "его", "ыми", "ими",
+    "ая", "яя", "ое", "ее", "ые", "ие", "ый", "ий", "ой", "ую", "юю",
+    "ам", "ям", "ах", "ях", "ом", "ем", "ов", "ев", "ей", "ью", "ия",
+    "ка", "ки", "ке", "ку", "кой", "ок", "а", "я", "ы", "и", "е", "о",
+    "у", "ю", "ь", "й",
+)
+
+
+def _normalize_word(value: str) -> str:
+    token = value.casefold().replace("ё", "е")
+    if not re.search(r"[а-я]", token):
+        return token
+    if token.endswith(("ец", "ца")) and len(token) >= 5:
+        return token[:-2]
+    for ending in _RUSSIAN_ENDINGS:
+        if token.endswith(ending) and len(token) - len(ending) >= 3:
+            return token[: -len(ending)]
+    return token
+
+
+def _normalize_tokens(value: str) -> list[str]:
+    raw_tokens = re.findall(r"[A-Za-zА-Яа-яЁё0-9]+", value)
+    return [_normalize_word(token) for token in raw_tokens]
+
+
+def _item_text_segments(raw_text: str) -> list[tuple[str, int, int]]:
+    separators = re.compile(
+        r"(?<=[.!?;])\s+|,\s+|\s+(?:и|а также|плюс)\s+|\s*\+\s*",
+        re.IGNORECASE,
+    )
+    segments: list[tuple[str, int, int]] = []
+    start = 0
+    for match in separators.finditer(raw_text):
+        if match.start() > start:
+            segments.append((raw_text[start : match.start()], start, match.start()))
+        start = match.end()
+    if start < len(raw_text):
+        segments.append((raw_text[start:], start, len(raw_text)))
+    return segments
+
+
+def _product_match_in_segment(segment: str, product_name: str) -> tuple[int, int] | None:
+    expected = _normalize_tokens(product_name)
+    actual_matches = list(re.finditer(r"[A-Za-zА-Яа-яЁё0-9]+", segment))
+    actual = [_normalize_word(match.group()) for match in actual_matches]
+    if not expected or len(expected) > len(actual):
+        return None
+    for index in range(len(actual) - len(expected) + 1):
+        if actual[index : index + len(expected)] == expected:
+            return actual_matches[index].start(), actual_matches[index + len(expected) - 1].end()
+    return None
+
+
+def _product_name_evidence(raw_text: str, product_name: str) -> tuple[bool, str | None, tuple[int, int] | None]:
+    matches: list[tuple[str, int, int, tuple[int, int]]] = []
+    for segment, start, end in _item_text_segments(raw_text):
+        match = _product_match_in_segment(segment, product_name)
+        if match is not None:
+            matches.append((segment, start, end, match))
+    if len(matches) != 1:
+        return False, None, None
+    segment, start, _, (match_start, match_end) = matches[0]
+    quote = segment[match_start:match_end]
+    return True, quote, (start + match_start, start + match_end)
+
+
+_QUANTITY_UNIT_RE = re.compile(
+    r"(?<![\w.,])(?P<number>\d+(?:[ \u00a0]\d{3})*(?:[.,]\d+)?)(?:\s*)"
+    r"(?P<unit>[A-Za-zА-Яа-яЁё]+|шт\.?|кг\.?|т)(?![\w])",
+    re.IGNORECASE,
+)
+_ALTERNATIVE_UNIT_RE = re.compile(
+    r"^\s*(?:/|или)\s*(?:\d+(?:[.,]\d+)?\s*)?[A-Za-zА-Яа-яЁё]+",
+    re.IGNORECASE,
+)
+_UNIT_ALIASES = {
+    "kg": {"кг", "килограмм", "килограмма", "килограммов", "килограмме", "килограмму", "килограммом"},
+    "t": {"т", "тонна", "тонны", "тонн", "тонну", "тонне", "тонной", "тоннами"},
+}
+_SUPPORTED_QUANTITY_UNITS = {"kg", "t", "шт"}
+_NON_QUANTITY_UNITS = {
+    "руб", "рубль", "рубля", "рублей", "доллар", "доллара", "долларов",
+    "год", "года", "году", "лет", "январь", "февраль", "март", "апрель",
+    "май", "июнь", "июль", "август",
+    "сентябрь", "октябрь", "ноябрь", "декабрь",
+}
+_NON_QUANTITY_CONTEXT = re.compile(r"\b(?:бюджет|лимит|дата|срок|руб\w*)\b", re.IGNORECASE)
+
+
+def _normalize_unit(value: str) -> str:
+    normalized = _normalize_word(value.rstrip("."))
+    for canonical, aliases in _UNIT_ALIASES.items():
+        if normalized in {_normalize_word(alias) for alias in aliases}:
+            return canonical
+    return normalized
+
+
+_GENERIC_PRODUCT_TERMS = {
+    _normalize_word(term)
+    for term in ("рыба", "товар", "продукт", "продукция", "мясо", "морепродукт", "позиция")
+}
+_PRODUCT_REQUEST_TERMS = {
+    _normalize_word(term)
+    for term in (
+        "нужен", "нужна", "нужно", "нужны", "надо", "заказ", "заказать",
+        "заказываю", "купить", "куплю", "привезти", "поставка", "привезите",
+        "дайте", "хочу", "хотим", "требуется", "пожалуйста", "мне", "нам",
+        "в", "на", "для", "с", "по", "до", "к", "и", "или", "плюс",
+    )
+}
+
+
+def _has_explicit_product_reference(segment: str) -> bool:
+    for match in re.finditer(r"[A-Za-zА-Яа-яЁё]+", segment):
+        token = _normalize_word(match.group())
+        if token in _GENERIC_PRODUCT_TERMS or token in _PRODUCT_REQUEST_TERMS:
+            continue
+        if _normalize_unit(token) in _SUPPORTED_QUANTITY_UNITS or token in _NON_QUANTITY_UNITS:
+            continue
+        return True
+    return False
+
+
+def _quantity_unit_evidence(
+    raw_text: str,
+    product_name: str | None,
+    quantity: Any,
+    unit: str | None,
+) -> tuple[tuple[bool, str | None, tuple[int, int] | None], tuple[bool, str | None, tuple[int, int] | None]]:
+    invalid = (False, None, None)
+    if product_name is None or quantity is None or unit is None:
+        return invalid, invalid
+
+    segments = _item_text_segments(raw_text)
+    matching_segments = [
+        (index, segment, start)
+        for index, (segment, start, _) in enumerate(segments)
+        if _product_match_in_segment(segment, product_name) is not None
+    ]
+    if not matching_segments and len(segments) == 1:
+        segment, start, _ = segments[0]
+        if not _NON_QUANTITY_CONTEXT.search(segment) and not _has_explicit_product_reference(segment):
+            matching_segments = [(0, segment, start)]
+    if len(matching_segments) != 1:
+        return invalid, invalid
+
+    try:
+        expected_quantity = _as_decimal(quantity, "quantity")
+    except (TypeError, ValueError):
+        return invalid, invalid
+
+    segment_index, segment, segment_start = matching_segments[0]
+    evidence_segments = [(segment, segment_start)]
+    for continuation, continuation_start, _ in segments[segment_index + 1 :]:
+        if _has_explicit_product_reference(continuation):
+            break
+        evidence_segments.append((continuation, continuation_start))
+
+    quantity_pairs: list[tuple[Decimal, str, re.Match[str], str, int]] = []
+    for evidence_segment, evidence_start in evidence_segments:
+        for match in _QUANTITY_UNIT_RE.finditer(evidence_segment):
+            observed_unit = _normalize_unit(match.group("unit"))
+            if observed_unit not in _SUPPORTED_QUANTITY_UNITS:
+                continue
+            number_text = match.group("number").replace(" ", "").replace("\u00a0", "")
+            try:
+                observed_quantity = Decimal(number_text.replace(",", "."))
+            except InvalidOperation:
+                continue
+            quantity_pairs.append((observed_quantity, observed_unit, match, evidence_segment, evidence_start))
+
+    if len(quantity_pairs) != 1:
+        return invalid, invalid
+
+    observed_quantity, observed_unit, match, matched_segment, matched_segment_start = quantity_pairs[0]
+    if observed_quantity != expected_quantity or observed_unit != _normalize_unit(unit):
+        return invalid, invalid
+    if _ALTERNATIVE_UNIT_RE.match(matched_segment[match.end() :]):
+        return invalid, invalid
+
+    number_start = matched_segment_start + match.start("number")
+    number_end = matched_segment_start + match.end("number")
+    unit_start = matched_segment_start + match.start("unit")
+    unit_end = matched_segment_start + match.end("unit")
+    quantity_ref = (True, match.group("number"), (number_start, number_end))
+    unit_ref = (True, match.group("unit").rstrip("."), (unit_start, unit_end))
+    return quantity_ref, unit_ref
 
 
 def _field_has_evidence(raw_text: str, field_name: str, value: Any) -> tuple[bool, str | None, tuple[int, int] | None]:
@@ -175,7 +358,9 @@ def _field_has_evidence(raw_text: str, field_name: str, value: Any) -> tuple[boo
             return False, None, None
         lowered_text = raw_text.lower()
         lowered_value = cleaned.lower()
-        if field_name in {"product_name", "delivery_address", "desired_deadline", "unit", "constraints"}:
+        if field_name == "product_name":
+            return _product_name_evidence(raw_text, cleaned)
+        if field_name in {"delivery_address", "desired_deadline", "unit", "constraints"}:
             pos = lowered_text.find(lowered_value)
             if pos >= 0:
                 return True, cleaned, (pos, pos + len(cleaned))
@@ -378,12 +563,23 @@ def _apply_evidence(raw_text: str, item: CustomerNeedItem) -> None:
     item.evidence = {}
     item.unknown_fields = []
 
-    for field_name, value in [
-        ("product_name", item.product_name),
-        ("quantity", item.quantity),
-        ("unit", item.unit),
-    ]:
+    for field_name, value in [("product_name", item.product_name)]:
         ok, quote, span = _field_has_evidence(raw_text, field_name, value)
+        if ok:
+            item.evidence[field_name] = EvidenceRef(field_name=field_name, quote=quote, char_range=span, verified=True)
+        else:
+            item.unknown_fields.append(field_name)
+            if value is not None:
+                item.evidence[field_name] = EvidenceRef(field_name=field_name, quote=str(value), verified=False)
+
+    quantity_evidence, unit_evidence = _quantity_unit_evidence(
+        raw_text, item.product_name, item.quantity, item.unit
+    )
+    for field_name, value, evidence in [
+        ("quantity", item.quantity, quantity_evidence),
+        ("unit", item.unit, unit_evidence),
+    ]:
+        ok, quote, span = evidence
         if ok:
             item.evidence[field_name] = EvidenceRef(field_name=field_name, quote=quote, char_range=span, verified=True)
         else:

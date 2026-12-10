@@ -1,0 +1,2711 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:kalitka:kp:protocol:2.0.0",
+  "title": "R1.2 educational exchange protocol 2.0.0",
+  "$defs": {
+    "SnapshotRef": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "SourceRef": {
+      "type": "object",
+      "properties": {
+        "source_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "locator": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "source_id",
+        "version",
+        "locator"
+      ],
+      "additionalProperties": false
+    },
+    "Meta": {
+      "type": "object",
+      "properties": {
+        "protocol_version": {
+          "const": "2.0.0"
+        },
+        "message_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "request_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "input_revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "protocol_version",
+        "message_id",
+        "request_id",
+        "input_revision",
+        "created_at"
+      ],
+      "additionalProperties": false
+    },
+    "Issue": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "enum": [
+            "INVALID_SCHEMA",
+            "UNSUPPORTED_VERSION",
+            "UNCONFIRMED_FACT",
+            "CONFLICTING_FACT",
+            "PRODUCT_NOT_FOUND",
+            "AMBIGUOUS_PRODUCT",
+            "PRICE_DATE_MISSING",
+            "PRICE_NOT_FOUND",
+            "PRICE_CONFLICT",
+            "STOCK_UNKNOWN",
+            "STOCK_INSUFFICIENT",
+            "DISCOUNT_ELIGIBILITY_UNKNOWN",
+            "SALEABILITY_UNKNOWN",
+            "STALE_SNAPSHOT",
+            "RESULT_INCONSISTENT",
+            "POLICY_UNRESOLVED",
+            "DATASET_NOT_APPROVED",
+            "REVIEW_NOT_CONFIGURED",
+            "TEMPLATE_UNAVAILABLE",
+            "CASE_NOT_PERMITTED",
+            "ARTIFACT_FAILED",
+            "INTERNAL_ERROR"
+          ]
+        },
+        "subject_ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SnapshotRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^(/.*)?$"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "question": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "minItems": 0
+        }
+      },
+      "required": [
+        "code",
+        "subject_ref",
+        "path",
+        "message",
+        "question",
+        "source_refs"
+      ],
+      "additionalProperties": false
+    },
+    "Evidence": {
+      "type": "object",
+      "properties": {
+        "source_ref": {
+          "$ref": "#/$defs/SourceRef"
+        },
+        "origin": {
+          "enum": [
+            "request",
+            "answer",
+            "profile"
+          ]
+        },
+        "quote": {
+          "type": "string",
+          "minLength": 1
+        },
+        "span": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "start": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "end": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "required": [
+                "start",
+                "end"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "source_ref",
+        "origin",
+        "quote",
+        "span"
+      ],
+      "additionalProperties": false
+    },
+    "TextFact": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "enum": [
+            "known",
+            "unknown",
+            "conflict"
+          ]
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Evidence"
+          },
+          "minItems": 0
+        }
+      },
+      "required": [
+        "state",
+        "value",
+        "evidence"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "known"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "type": "string",
+                "minLength": 1
+              },
+              "evidence": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/Evidence"
+                },
+                "minItems": 1
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "value": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "QuantityFact": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "enum": [
+            "known",
+            "unknown",
+            "conflict"
+          ]
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Evidence"
+          },
+          "minItems": 0
+        }
+      },
+      "required": [
+        "state",
+        "value",
+        "evidence"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "known"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?$"
+              },
+              "evidence": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/Evidence"
+                },
+                "minItems": 1
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "value": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "MoneyFact": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "enum": [
+            "known",
+            "unknown",
+            "conflict"
+          ]
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{2}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Evidence"
+          },
+          "minItems": 0
+        }
+      },
+      "required": [
+        "state",
+        "value",
+        "evidence"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "known"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{2}$"
+              },
+              "evidence": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/Evidence"
+                },
+                "minItems": 1
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "value": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "DateFact": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "enum": [
+            "known",
+            "unknown",
+            "conflict"
+          ]
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Evidence"
+          },
+          "minItems": 0
+        }
+      },
+      "required": [
+        "state",
+        "value",
+        "evidence"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "known"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "type": "string",
+                "format": "date"
+              },
+              "evidence": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/Evidence"
+                },
+                "minItems": 1
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "value": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "SeasonFact": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "enum": [
+            "known",
+            "unknown",
+            "conflict"
+          ]
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Evidence"
+          },
+          "minItems": 0
+        }
+      },
+      "required": [
+        "state",
+        "value",
+        "evidence"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "known"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "evidence": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/Evidence"
+                },
+                "minItems": 1
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "value": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Product": {
+      "type": "object",
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "season": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "category": {
+          "enum": [
+            "seafood",
+            "other_goods"
+          ]
+        },
+        "unit": {
+          "const": "t"
+        },
+        "status": {
+          "enum": [
+            "active",
+            "draft"
+          ]
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "product_id",
+        "name",
+        "season",
+        "category",
+        "unit",
+        "status",
+        "source_refs"
+      ],
+      "additionalProperties": false
+    },
+    "Price": {
+      "type": "object",
+      "properties": {
+        "price_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "product_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "unit_price": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{2}$"
+        },
+        "unit": {
+          "const": "t"
+        },
+        "currency": {
+          "const": "RUB"
+        },
+        "vat_basis": {
+          "const": "included"
+        },
+        "vat_rate_percent": {
+          "enum": [
+            "10",
+            "22"
+          ]
+        },
+        "valid_from": {
+          "type": "string",
+          "format": "date"
+        },
+        "valid_to": {
+          "type": "string",
+          "format": "date"
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "price_id",
+        "product_id",
+        "unit_price",
+        "unit",
+        "currency",
+        "vat_basis",
+        "vat_rate_percent",
+        "valid_from",
+        "valid_to",
+        "source_refs"
+      ],
+      "additionalProperties": false
+    },
+    "Stock": {
+      "type": "object",
+      "properties": {
+        "stock_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "product_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "warehouse_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "captured_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "on_hand_tons": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reserved_other_tons": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "saleability": {
+          "enum": [
+            "saleable",
+            "not_saleable",
+            "unknown"
+          ]
+        },
+        "expires_on": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "checked_for_order_date": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "review_record_ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "stock_id",
+        "product_id",
+        "warehouse_id",
+        "captured_at",
+        "on_hand_tons",
+        "reserved_other_tons",
+        "saleability",
+        "expires_on",
+        "checked_for_order_date",
+        "review_record_ref",
+        "source_refs"
+      ],
+      "additionalProperties": false
+    },
+    "Case": {
+      "type": "object",
+      "properties": {
+        "case_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "problem": {
+          "type": "string",
+          "minLength": 1
+        },
+        "solution": {
+          "type": "string",
+          "minLength": 1
+        },
+        "use_permission": {
+          "enum": [
+            "permitted",
+            "unknown"
+          ]
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "case_id",
+        "title",
+        "problem",
+        "solution",
+        "use_permission",
+        "source_refs"
+      ],
+      "additionalProperties": false
+    },
+    "Template": {
+      "type": "object",
+      "properties": {
+        "template_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "resource_path": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?!/)(?!.*\\\\)(?!.*:)(?!.*(?:^|/)\\.\\.(?:/|$)).+$"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "template_id",
+        "version",
+        "resource_path",
+        "sha256",
+        "source_refs"
+      ],
+      "additionalProperties": false
+    },
+    "Profile": {
+      "type": "object",
+      "properties": {
+        "snapshot": {
+          "$ref": "#/$defs/SnapshotRef"
+        },
+        "business_contract_version": {
+          "const": "kalitka.education.business/2026-12-07"
+        },
+        "data_kind": {
+          "const": "fictional_educational"
+        },
+        "dataset_approval_ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "seller": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1
+            },
+            "contacts": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 0
+            }
+          },
+          "required": [
+            "name",
+            "description",
+            "contacts"
+          ],
+          "additionalProperties": false
+        },
+        "catalog": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Product"
+          },
+          "minItems": 1
+        },
+        "prices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Price"
+          },
+          "minItems": 1
+        },
+        "stocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Stock"
+          },
+          "minItems": 0
+        },
+        "rules_ref": {
+          "$ref": "#/$defs/SourceRef"
+        },
+        "cases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Case"
+          },
+          "minItems": 0
+        },
+        "template": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Template"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "snapshot",
+        "business_contract_version",
+        "data_kind",
+        "dataset_approval_ref",
+        "seller",
+        "catalog",
+        "prices",
+        "stocks",
+        "rules_ref",
+        "cases",
+        "template"
+      ],
+      "additionalProperties": false
+    },
+    "Answer": {
+      "type": "object",
+      "properties": {
+        "answer_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "question_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "raw_text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "responded_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "source_version": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "answer_id",
+        "question_id",
+        "raw_text",
+        "responded_at",
+        "source_version"
+      ],
+      "additionalProperties": false
+    },
+    "Question": {
+      "type": "object",
+      "properties": {
+        "question_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "field_path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "item_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason_code": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "question_id",
+        "field_path",
+        "item_id",
+        "text",
+        "reason_code"
+      ],
+      "additionalProperties": false
+    },
+    "NeedItem": {
+      "type": "object",
+      "properties": {
+        "item_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "product_query": {
+          "$ref": "#/$defs/TextFact"
+        },
+        "season": {
+          "$ref": "#/$defs/SeasonFact"
+        },
+        "raw_quantity": {
+          "$ref": "#/$defs/QuantityFact"
+        },
+        "raw_unit": {
+          "$ref": "#/$defs/TextFact"
+        },
+        "quantity_tons": {
+          "$ref": "#/$defs/QuantityFact"
+        },
+        "constraints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TextFact"
+          },
+          "minItems": 0
+        }
+      },
+      "required": [
+        "item_id",
+        "product_query",
+        "season",
+        "raw_quantity",
+        "raw_unit",
+        "quantity_tons",
+        "constraints"
+      ],
+      "additionalProperties": false
+    },
+    "Needs": {
+      "type": "object",
+      "properties": {
+        "snapshot": {
+          "$ref": "#/$defs/SnapshotRef"
+        },
+        "raw_text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "raw_text_ref": {
+          "$ref": "#/$defs/SourceRef"
+        },
+        "answers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Answer"
+          },
+          "minItems": 0
+        },
+        "industry": {
+          "$ref": "#/$defs/TextFact"
+        },
+        "task": {
+          "$ref": "#/$defs/TextFact"
+        },
+        "scale": {
+          "$ref": "#/$defs/TextFact"
+        },
+        "budget_rub": {
+          "$ref": "#/$defs/MoneyFact"
+        },
+        "delivery_address": {
+          "$ref": "#/$defs/TextFact"
+        },
+        "desired_deadline": {
+          "$ref": "#/$defs/TextFact"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NeedItem"
+          },
+          "minItems": 0
+        },
+        "questions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Question"
+          },
+          "minItems": 0
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Issue"
+          },
+          "minItems": 0
+        }
+      },
+      "required": [
+        "snapshot",
+        "raw_text",
+        "raw_text_ref",
+        "answers",
+        "industry",
+        "task",
+        "scale",
+        "budget_rub",
+        "delivery_address",
+        "desired_deadline",
+        "items",
+        "questions",
+        "issues"
+      ],
+      "additionalProperties": false
+    },
+    "Candidate": {
+      "type": "object",
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "minItems": 1
+        },
+        "rationale": {
+          "type": "string",
+          "minLength": 1
+        },
+        "constraint_state": {
+          "enum": [
+            "passed",
+            "unknown",
+            "failed"
+          ]
+        }
+      },
+      "required": [
+        "product_id",
+        "source_refs",
+        "rationale",
+        "constraint_state"
+      ],
+      "additionalProperties": false
+    },
+    "SelectionItem": {
+      "type": "object",
+      "properties": {
+        "item_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "enum": [
+            "selected",
+            "needs_clarification",
+            "rejected"
+          ]
+        },
+        "selected_product_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Candidate"
+          },
+          "minItems": 0
+        },
+        "quantity_tons": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Issue"
+          },
+          "minItems": 0
+        }
+      },
+      "required": [
+        "item_id",
+        "state",
+        "selected_product_id",
+        "candidates",
+        "quantity_tons",
+        "issues"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "selected"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "selected_product_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "quantity_tons": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?$"
+              },
+              "candidates": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/Candidate"
+                },
+                "minItems": 1
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "selected_product_id": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Selection": {
+      "type": "object",
+      "properties": {
+        "snapshot": {
+          "$ref": "#/$defs/SnapshotRef"
+        },
+        "profile_ref": {
+          "$ref": "#/$defs/SnapshotRef"
+        },
+        "needs_ref": {
+          "$ref": "#/$defs/SnapshotRef"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SelectionItem"
+          },
+          "minItems": 1
+        },
+        "questions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Question"
+          },
+          "minItems": 0
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Issue"
+          },
+          "minItems": 0
+        }
+      },
+      "required": [
+        "snapshot",
+        "profile_ref",
+        "needs_ref",
+        "items",
+        "questions",
+        "issues"
+      ],
+      "additionalProperties": false
+    },
+    "CostInput": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "enum": [
+            "delivery",
+            "handling",
+            "storage"
+          ]
+        },
+        "state": {
+          "enum": [
+            "known",
+            "unknown",
+            "not_applicable"
+          ]
+        },
+        "basis": {
+          "anyOf": [
+            {
+              "enum": [
+                "per_order",
+                "per_full_container"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "amount": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{2}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "vat_basis": {
+          "anyOf": [
+            {
+              "enum": [
+                "included",
+                "excluded"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "vat_rate_percent": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "minItems": 0
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "component",
+        "state",
+        "basis",
+        "amount",
+        "vat_basis",
+        "vat_rate_percent",
+        "source_refs",
+        "reason"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "known"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "basis": {
+                "enum": [
+                  "per_order",
+                  "per_full_container"
+                ]
+              },
+              "amount": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{2}$"
+              },
+              "vat_basis": {
+                "enum": [
+                  "included",
+                  "excluded"
+                ]
+              },
+              "vat_rate_percent": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?$"
+              },
+              "source_refs": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/SourceRef"
+                },
+                "minItems": 1
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "basis": {
+                "type": "null"
+              },
+              "amount": {
+                "type": "null"
+              },
+              "vat_basis": {
+                "type": "null"
+              },
+              "vat_rate_percent": {
+                "type": "null"
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "CalculationRequest": {
+      "type": "object",
+      "properties": {
+        "snapshot": {
+          "$ref": "#/$defs/SnapshotRef"
+        },
+        "profile_ref": {
+          "$ref": "#/$defs/SnapshotRef"
+        },
+        "needs_ref": {
+          "$ref": "#/$defs/SnapshotRef"
+        },
+        "selection_ref": {
+          "$ref": "#/$defs/SnapshotRef"
+        },
+        "business_contract_version": {
+          "const": "kalitka.education.business/2026-12-07"
+        },
+        "mode": {
+          "const": "educational_draft"
+        },
+        "order_date": {
+          "type": "string",
+          "format": "date"
+        },
+        "issued_on": {
+          "type": "string",
+          "format": "date"
+        },
+        "order_timezone": {
+          "const": "Asia/Vladivostok"
+        },
+        "customer_since": {
+          "$ref": "#/$defs/DateFact"
+        },
+        "customer_card_ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "item_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "product_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "quantity_tons": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?$"
+              }
+            },
+            "required": [
+              "item_id",
+              "product_id",
+              "quantity_tons"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1
+        },
+        "logistics": {
+          "type": "object",
+          "properties": {
+            "tariff_mode": {
+              "enum": [
+                "educational_container",
+                "individual",
+                "pickup"
+              ]
+            },
+            "costs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/CostInput"
+              },
+              "minItems": 3
+            }
+          },
+          "required": [
+            "tariff_mode",
+            "costs"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "snapshot",
+        "profile_ref",
+        "needs_ref",
+        "selection_ref",
+        "business_contract_version",
+        "mode",
+        "order_date",
+        "issued_on",
+        "order_timezone",
+        "customer_since",
+        "customer_card_ref",
+        "lines",
+        "logistics"
+      ],
+      "additionalProperties": false
+    },
+    "Discount": {
+      "type": "object",
+      "properties": {
+        "rule_id": {
+          "enum": [
+            "loyalty",
+            "seasonal_full_stock",
+            "volume"
+          ]
+        },
+        "state": {
+          "enum": [
+            "applied",
+            "not_applicable"
+          ]
+        },
+        "rate_percent": {
+          "enum": [
+            "0",
+            "3",
+            "5"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "rule_id",
+        "state",
+        "rate_percent",
+        "reason",
+        "source_refs"
+      ],
+      "additionalProperties": false
+    },
+    "CalculatedLine": {
+      "type": "object",
+      "properties": {
+        "item_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "product_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "product_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "season": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "price_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "quantity_tons": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?$"
+        },
+        "unit": {
+          "const": "t"
+        },
+        "unit_price": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{2}$"
+        },
+        "vat_basis": {
+          "const": "included"
+        },
+        "vat_rate_percent": {
+          "enum": [
+            "10",
+            "22"
+          ]
+        },
+        "gross_before_discount": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{2}$"
+        },
+        "discounts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Discount"
+          },
+          "minItems": 3
+        },
+        "discount_rate_percent": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?$"
+        },
+        "discount_amount": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{2}$"
+        },
+        "gross_after_discount": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{2}$"
+        },
+        "included_vat": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{2}$"
+        },
+        "net_after_discount": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{2}$"
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "item_id",
+        "product_id",
+        "product_name",
+        "season",
+        "price_id",
+        "quantity_tons",
+        "unit",
+        "unit_price",
+        "vat_basis",
+        "vat_rate_percent",
+        "gross_before_discount",
+        "discounts",
+        "discount_rate_percent",
+        "discount_amount",
+        "gross_after_discount",
+        "included_vat",
+        "net_after_discount",
+        "source_refs"
+      ],
+      "additionalProperties": false
+    },
+    "CostOutput": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "enum": [
+            "delivery",
+            "handling",
+            "storage"
+          ]
+        },
+        "state": {
+          "enum": [
+            "known",
+            "unknown",
+            "not_applicable"
+          ]
+        },
+        "net": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{2}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "vat": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{2}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "gross": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{2}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "minItems": 0
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "component",
+        "state",
+        "net",
+        "vat",
+        "gross",
+        "source_refs",
+        "reason"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "known"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "net": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{2}$"
+              },
+              "vat": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{2}$"
+              },
+              "gross": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{2}$"
+              },
+              "source_refs": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/SourceRef"
+                },
+                "minItems": 1
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "net": {
+                "type": "null"
+              },
+              "vat": {
+                "type": "null"
+              },
+              "gross": {
+                "type": "null"
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "CalculatedBody": {
+      "type": "object",
+      "properties": {
+        "calculation_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "implementation_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "profile_ref": {
+          "$ref": "#/$defs/SnapshotRef"
+        },
+        "needs_ref": {
+          "$ref": "#/$defs/SnapshotRef"
+        },
+        "selection_ref": {
+          "$ref": "#/$defs/SnapshotRef"
+        },
+        "order_date": {
+          "type": "string",
+          "format": "date"
+        },
+        "issued_on": {
+          "type": "string",
+          "format": "date"
+        },
+        "expires_on": {
+          "type": "string",
+          "format": "date"
+        },
+        "currency": {
+          "const": "RUB"
+        },
+        "rounding_policy": {
+          "const": "line_gross_then_discount_then_included_vat_HALF_UP_2"
+        },
+        "validity_calendar": {
+          "const": "MON_FRI_NO_HOLIDAYS_NEXT_WORKDAY_7"
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CalculatedLine"
+          },
+          "minItems": 1
+        },
+        "costs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CostOutput"
+          },
+          "minItems": 3
+        },
+        "fulfillment": {
+          "type": "object",
+          "properties": {
+            "total_quantity_tons": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?$"
+            },
+            "container_capacity_tons": {
+              "const": "25"
+            },
+            "full_containers": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "pickup_tons": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?$"
+            },
+            "sku_allocation": {
+              "type": "null"
+            },
+            "allocation_state": {
+              "const": "not_specified_by_contract"
+            }
+          },
+          "required": [
+            "total_quantity_tons",
+            "container_capacity_tons",
+            "full_containers",
+            "pickup_tons",
+            "sku_allocation",
+            "allocation_state"
+          ],
+          "additionalProperties": false
+        },
+        "small_wholesale": {
+          "type": "boolean"
+        },
+        "totals": {
+          "type": "object",
+          "properties": {
+            "goods_before_discount": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{2}$"
+            },
+            "goods_discount": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{2}$"
+            },
+            "goods_gross": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{2}$"
+            },
+            "goods_vat": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{2}$"
+            },
+            "goods_net": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{2}$"
+            },
+            "known_services_net": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{2}$"
+            },
+            "known_services_vat": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{2}$"
+            },
+            "known_services_gross": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{2}$"
+            },
+            "known_total_net": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{2}$"
+            },
+            "known_total_vat": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{2}$"
+            },
+            "known_total_gross": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)\\.[0-9]{2}$"
+            }
+          },
+          "required": [
+            "goods_before_discount",
+            "goods_discount",
+            "goods_gross",
+            "goods_vat",
+            "goods_net",
+            "known_services_net",
+            "known_services_vat",
+            "known_services_gross",
+            "known_total_net",
+            "known_total_vat",
+            "known_total_gross"
+          ],
+          "additionalProperties": false
+        },
+        "total_label": {
+          "const": "итог по известным компонентам"
+        },
+        "unknown_components": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "delivery",
+              "handling",
+              "storage"
+            ]
+          },
+          "minItems": 0
+        },
+        "review_state": {
+          "const": "not_configured"
+        },
+        "client_offer": {
+          "const": false
+        }
+      },
+      "required": [
+        "calculation_id",
+        "implementation_version",
+        "profile_ref",
+        "needs_ref",
+        "selection_ref",
+        "order_date",
+        "issued_on",
+        "expires_on",
+        "currency",
+        "rounding_policy",
+        "validity_calendar",
+        "lines",
+        "costs",
+        "fulfillment",
+        "small_wholesale",
+        "totals",
+        "total_label",
+        "unknown_components",
+        "review_state",
+        "client_offer"
+      ],
+      "additionalProperties": false
+    },
+    "CalculationResult": {
+      "type": "object",
+      "properties": {
+        "snapshot": {
+          "$ref": "#/$defs/SnapshotRef"
+        },
+        "request_ref": {
+          "$ref": "#/$defs/SnapshotRef"
+        },
+        "status": {
+          "enum": [
+            "complete",
+            "partial",
+            "blocked"
+          ]
+        },
+        "result": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CalculatedBody"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Issue"
+          },
+          "minItems": 0
+        }
+      },
+      "required": [
+        "snapshot",
+        "request_ref",
+        "status",
+        "result",
+        "issues"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "blocked"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "result": {
+                "type": "null"
+              },
+              "issues": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/Issue"
+                },
+                "minItems": 1
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "result": {
+                "$ref": "#/$defs/CalculatedBody"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "DocumentData": {
+      "type": "object",
+      "properties": {
+        "snapshot": {
+          "$ref": "#/$defs/SnapshotRef"
+        },
+        "profile_ref": {
+          "$ref": "#/$defs/SnapshotRef"
+        },
+        "needs_ref": {
+          "$ref": "#/$defs/SnapshotRef"
+        },
+        "selection_ref": {
+          "$ref": "#/$defs/SnapshotRef"
+        },
+        "calculation_ref": {
+          "$ref": "#/$defs/SnapshotRef"
+        },
+        "calculation": {
+          "$ref": "#/$defs/CalculatedBody"
+        },
+        "mode": {
+          "const": "educational_draft"
+        },
+        "marking": {
+          "const": "УЧЕБНОЕ КП — ВЫМЫШЛЕННЫЕ ДАННЫЕ — НЕ ДЛЯ КЛИЕНТА"
+        },
+        "client_offer": {
+          "const": false
+        },
+        "buyer_name": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "client_task": {
+          "type": "string",
+          "minLength": 1
+        },
+        "solution_text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rationale": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string",
+                "minLength": 1
+              },
+              "source_refs": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/SourceRef"
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "text",
+              "source_refs"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0
+        },
+        "case_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0
+        },
+        "template": {
+          "$ref": "#/$defs/Template"
+        },
+        "seller_name": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "snapshot",
+        "profile_ref",
+        "needs_ref",
+        "selection_ref",
+        "calculation_ref",
+        "calculation",
+        "mode",
+        "marking",
+        "client_offer",
+        "buyer_name",
+        "client_task",
+        "solution_text",
+        "rationale",
+        "case_ids",
+        "template",
+        "seller_name"
+      ],
+      "additionalProperties": false
+    },
+    "Summary": {
+      "type": "object",
+      "properties": {
+        "snapshot": {
+          "$ref": "#/$defs/SnapshotRef"
+        },
+        "document_data_ref": {
+          "$ref": "#/$defs/SnapshotRef"
+        },
+        "calculation_ref": {
+          "$ref": "#/$defs/SnapshotRef"
+        },
+        "calculation": {
+          "$ref": "#/$defs/CalculatedBody"
+        },
+        "marking": {
+          "const": "УЧЕБНОЕ КП — ВЫМЫШЛЕННЫЕ ДАННЫЕ — НЕ ДЛЯ КЛИЕНТА"
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "minItems": 1
+        },
+        "assumptions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0
+        },
+        "unresolved": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Issue"
+          },
+          "minItems": 0
+        },
+        "review_state": {
+          "const": "not_configured"
+        },
+        "client_offer": {
+          "const": false
+        }
+      },
+      "required": [
+        "snapshot",
+        "document_data_ref",
+        "calculation_ref",
+        "calculation",
+        "marking",
+        "source_refs",
+        "assumptions",
+        "unresolved",
+        "review_state",
+        "client_offer"
+      ],
+      "additionalProperties": false
+    },
+    "Artifact": {
+      "type": "object",
+      "properties": {
+        "artifact_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "enum": [
+            "docx",
+            "summary_json"
+          ]
+        },
+        "relative_path": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?!/)(?!.*\\\\)(?!.*:)(?!.*(?:^|/)\\.\\.(?:/|$)).+$"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "media_type": {
+          "enum": [
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/json"
+          ]
+        }
+      },
+      "required": [
+        "artifact_id",
+        "kind",
+        "relative_path",
+        "sha256",
+        "media_type"
+      ],
+      "additionalProperties": false
+    },
+    "DocumentResult": {
+      "type": "object",
+      "properties": {
+        "document_data_ref": {
+          "$ref": "#/$defs/SnapshotRef"
+        },
+        "calculation_ref": {
+          "$ref": "#/$defs/SnapshotRef"
+        },
+        "summary_ref": {
+          "$ref": "#/$defs/SnapshotRef"
+        },
+        "status": {
+          "enum": [
+            "generated",
+            "blocked",
+            "failed"
+          ]
+        },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Artifact"
+          },
+          "minItems": 0
+        },
+        "delivery_state": {
+          "enum": [
+            "not_verified",
+            "received_and_opened"
+          ]
+        },
+        "delivery_evidence_ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Issue"
+          },
+          "minItems": 0
+        },
+        "client_offer": {
+          "const": false
+        }
+      },
+      "required": [
+        "document_data_ref",
+        "calculation_ref",
+        "summary_ref",
+        "status",
+        "artifacts",
+        "delivery_state",
+        "delivery_evidence_ref",
+        "issues",
+        "client_offer"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "generated"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "artifacts": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/Artifact"
+                },
+                "minItems": 2
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "artifacts": {
+                "maxItems": 0
+              },
+              "issues": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/Issue"
+                },
+                "minItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "delivery_state": {
+                "const": "received_and_opened"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "status": {
+                "const": "generated"
+              },
+              "delivery_evidence_ref": {
+                "$ref": "#/$defs/SourceRef"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "ComponentError": {
+      "type": "object",
+      "properties": {
+        "stage": {
+          "enum": [
+            "profile",
+            "needs",
+            "selection",
+            "calculation",
+            "document",
+            "delivery"
+          ]
+        },
+        "input_ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SnapshotRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "needs_clarification",
+            "blocked",
+            "error"
+          ]
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Issue"
+          },
+          "minItems": 1
+        },
+        "retryable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "stage",
+        "input_ref",
+        "status",
+        "issues",
+        "retryable"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "profile"
+        },
+        "meta": {
+          "$ref": "#/$defs/Meta"
+        },
+        "data": {
+          "$ref": "#/$defs/Profile"
+        }
+      },
+      "required": [
+        "kind",
+        "meta",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "needs"
+        },
+        "meta": {
+          "$ref": "#/$defs/Meta"
+        },
+        "data": {
+          "$ref": "#/$defs/Needs"
+        }
+      },
+      "required": [
+        "kind",
+        "meta",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "selection"
+        },
+        "meta": {
+          "$ref": "#/$defs/Meta"
+        },
+        "data": {
+          "$ref": "#/$defs/Selection"
+        }
+      },
+      "required": [
+        "kind",
+        "meta",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "calculation_request"
+        },
+        "meta": {
+          "$ref": "#/$defs/Meta"
+        },
+        "data": {
+          "$ref": "#/$defs/CalculationRequest"
+        }
+      },
+      "required": [
+        "kind",
+        "meta",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "calculation_result"
+        },
+        "meta": {
+          "$ref": "#/$defs/Meta"
+        },
+        "data": {
+          "$ref": "#/$defs/CalculationResult"
+        }
+      },
+      "required": [
+        "kind",
+        "meta",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "document_data"
+        },
+        "meta": {
+          "$ref": "#/$defs/Meta"
+        },
+        "data": {
+          "$ref": "#/$defs/DocumentData"
+        }
+      },
+      "required": [
+        "kind",
+        "meta",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "summary"
+        },
+        "meta": {
+          "$ref": "#/$defs/Meta"
+        },
+        "data": {
+          "$ref": "#/$defs/Summary"
+        }
+      },
+      "required": [
+        "kind",
+        "meta",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "document_result"
+        },
+        "meta": {
+          "$ref": "#/$defs/Meta"
+        },
+        "data": {
+          "$ref": "#/$defs/DocumentResult"
+        }
+      },
+      "required": [
+        "kind",
+        "meta",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "component_error"
+        },
+        "meta": {
+          "$ref": "#/$defs/Meta"
+        },
+        "data": {
+          "$ref": "#/$defs/ComponentError"
+        }
+      },
+      "required": [
+        "kind",
+        "meta",
+        "data"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

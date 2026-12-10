@@ -1,12 +1,17 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from copy import deepcopy
 from pathlib import Path
 
+import pytest
+from docx import Document
+
+import kp_plugin.docgen.protocol_v2 as document_module
 from kp_plugin.llm.needs import FakeLLMClient
-from kp_plugin.llm.protocol_v2 import new_meta, validate_envelope
+from kp_plugin.llm.protocol_v2 import EDUCATIONAL_MARKING, new_meta, validate_envelope
 from kp_plugin.production_v2 import document_v2, extract_needs_v2
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -68,6 +73,119 @@ def ready_bundle() -> dict[str, dict]:
         result["data"]["result"]["selection_ref"] = selection["data"]["snapshot"]
     refresh_snapshot(result)
     return examples
+
+
+def synthetic_document_bundle(root: Path) -> dict[str, dict]:
+    """Synthetic approval reference is a test fixture, never a P4 approval."""
+    bundle = ready_bundle()
+    profile = bundle["profile"]
+    template = root / profile["data"]["template"]["resource_path"]
+    template.parent.mkdir(parents=True, exist_ok=True)
+    Document().save(template)
+    profile["data"]["template"]["sha256"] = "sha256:" + hashlib.sha256(template.read_bytes()).hexdigest()
+    profile["data"]["dataset_approval_ref"] = {
+        "source_id": "synthetic-test-only", "version": "test", "locator": "not-p4-approval",
+    }
+    refresh_snapshot(profile)
+    selection = bundle["selection"]
+    selection["data"]["profile_ref"] = profile["data"]["snapshot"]
+    refresh_snapshot(selection)
+    request = bundle["calculation_request"]
+    request["data"]["profile_ref"] = profile["data"]["snapshot"]
+    request["data"]["selection_ref"] = selection["data"]["snapshot"]
+    refresh_snapshot(request)
+    result = bundle["calculation_result"]
+    result["data"]["request_ref"] = request["data"]["snapshot"]
+    result["data"]["result"]["profile_ref"] = profile["data"]["snapshot"]
+    result["data"]["result"]["selection_ref"] = selection["data"]["snapshot"]
+    refresh_snapshot(result)
+    return bundle
+
+
+def run_synthetic_document(bundle: dict[str, dict], root: Path):
+    return document_v2(
+        bundle["profile"], bundle["needs"], bundle["selection"],
+        bundle["calculation_request"], bundle["calculation_result"],
+        output_root=root / "output", resource_root=root, meta=bundle["needs"]["meta"],
+    )
+
+
+def test_public_document_api_generates_complete_synthetic_bundle(tmp_path: Path) -> None:
+    bundle = synthetic_document_bundle(tmp_path)
+    run = run_synthetic_document(bundle, tmp_path)
+    result = run.document_result["data"]
+    assert result["status"] == "generated"
+    assert result["client_offer"] is False
+    assert result["delivery_state"] == "not_verified"
+    assert result["delivery_evidence_ref"] is None
+    assert {a["kind"] for a in result["artifacts"]} == {"docx", "summary_json"}
+    assert len(result["artifacts"]) == 2
+    calculation = bundle["calculation_result"]["data"]["result"]
+    assert run.document_data["data"]["calculation"] == run.summary["data"]["calculation"] == calculation
+    assert run.document_data["data"]["marking"] == run.summary["data"]["marking"] == EDUCATIONAL_MARKING
+    assert run.document_data["data"]["client_offer"] is run.summary["data"]["client_offer"] is False
+    output = tmp_path / "output"
+    assert len(list(output.iterdir())) == 1
+    assert not list(output.glob(".pending-*"))
+    for artifact in result["artifacts"]:
+        path = output / artifact["relative_path"]
+        assert artifact["sha256"] == "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+        if artifact["kind"] == "docx":
+            document = Document(path)
+            assert EDUCATIONAL_MARKING in "\n".join(p.text for p in document.paragraphs)
+        else:
+            assert json.loads(path.read_text(encoding="utf-8")) == run.summary
+    assert {p.name for p in next(output.iterdir()).iterdir()} == {"offer.docx", "summary.json"}
+
+
+@pytest.mark.parametrize("failure_point", ["mkdir", "mkdtemp", "write", "publish", "cleanup", "publish_cleanup"])
+def test_public_document_api_reports_filesystem_failures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure_point: str,
+) -> None:
+    bundle = synthetic_document_bundle(tmp_path)
+    output = tmp_path / "output"
+    output.mkdir()
+    previous = output / "previous-run"
+    previous.mkdir()
+    (previous / "keep.txt").write_text("preserve", encoding="utf-8")
+
+    def fail(*args, **kwargs):
+        raise PermissionError(13, "synthetic denial")
+
+    if failure_point == "mkdir":
+        original_mkdir = Path.mkdir
+
+        def fail_output_mkdir(path, *args, **kwargs):
+            if path == output:
+                fail()
+            return original_mkdir(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "mkdir", fail_output_mkdir)
+    elif failure_point == "mkdtemp":
+        monkeypatch.setattr(document_module.tempfile, "mkdtemp", fail)
+    elif failure_point in {"write", "cleanup"}:
+        monkeypatch.setattr(document_module, "_render_document", fail)
+        if failure_point == "cleanup":
+            monkeypatch.setattr(document_module.shutil, "rmtree", fail)
+    elif failure_point == "publish":
+        monkeypatch.setattr(document_module, "_publish_staging_directory", fail)
+    else:
+        monkeypatch.setattr(Path, "rename", fail)
+        monkeypatch.setattr(document_module.shutil, "rmtree", fail)
+
+    run = run_synthetic_document(bundle, tmp_path)
+    result = run.document_result
+    validate_envelope(result, expected_kind="document_result")
+    assert result["data"]["status"] == "failed"
+    assert result["data"]["artifacts"] == []
+    assert (previous / "keep.txt").read_text(encoding="utf-8") == "preserve"
+    pending = list(output.glob(".pending-*"))
+    if failure_point in {"cleanup", "publish_cleanup"}:
+        assert len(pending) == 1
+        assert any("cleanup failed" in issue["message"] and pending[0].name in issue["message"]
+                   for issue in result["data"]["issues"])
+    else:
+        assert not pending
 
 
 def test_public_extract_needs_v2_keeps_unknown_fields_unknown() -> None:

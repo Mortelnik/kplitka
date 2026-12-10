@@ -270,15 +270,26 @@ def _document_result(data_ref: dict[str, Any], calculation_ref: dict[str, Any], 
     }, meta, include_snapshot=False)
 
 
+class _StagingCleanupError(Exception):
+    def __init__(self, original: Exception, cleanup: OSError) -> None:
+        super().__init__(str(original))
+        self.original = original
+        self.cleanup = cleanup
+
+
 def _publish_staging_directory(staging: Path, final: Path) -> Path:
     try:
         if final.exists():
             raise FileExistsError(final)
         staging.rename(final)
         return final
-    except Exception:
-        if staging.exists():
+    except Exception as error:
+        try:
             shutil.rmtree(staging)
+        except FileNotFoundError:
+            pass
+        except OSError as cleanup_error:
+            raise _StagingCleanupError(error, cleanup_error) from error
         raise
 
 
@@ -310,19 +321,26 @@ def publish_document_result(
     if profile["data"]["dataset_approval_ref"] is None:
         issues.append(_issue("DATASET_NOT_APPROVED", "P4 dataset approval reference is absent.",
                              path="/data/dataset_approval_ref", subject_ref=profile["data"]["snapshot"]))
-    template_path = _template_path(profile, resource_root)
+    try:
+        template_path = _template_path(profile, resource_root)
+    except OSError as error:
+        failure = _issue("ARTIFACT_FAILED", f"Template access failed: {type(error).__name__} (errno={error.errno}).",
+                         path="/data/template", subject_ref=docdata["snapshot"])
+        return _document_result(docdata["snapshot"], calc_ref, summary["data"]["snapshot"],
+                                "failed", [failure], meta=meta)
     if template_path is None:
         issues.append(_issue("TEMPLATE_UNAVAILABLE", "The declared template is missing or its hash does not match.",
                              path="/data/template", subject_ref=profile["data"]["snapshot"]))
     if issues:
         return _document_result(docdata["snapshot"], calc_ref, summary["data"]["snapshot"], "blocked", issues, meta=meta)
 
-    root = Path(output_root).resolve()
-    root.mkdir(parents=True, exist_ok=True)
-    run_id = uuid4().hex
-    staging = Path(tempfile.mkdtemp(prefix=".pending-", dir=root))
-    final = root / f"run-{run_id}"
+    staging = None
     try:
+        root = Path(output_root).resolve()
+        root.mkdir(parents=True, exist_ok=True)
+        run_id = uuid4().hex
+        staging = Path(tempfile.mkdtemp(prefix=".pending-", dir=root))
+        final = root / f"run-{run_id}"
         docx_path = staging / "offer.docx"
         summary_path = staging / "summary.json"
         _render_document(docdata, template_path, docx_path)
@@ -344,10 +362,24 @@ def publish_document_result(
         _publish_staging_directory(staging, final)
         staging = None
         return result
-    except Exception:  # noqa: BLE001 - any renderer failure must clean current staging
-        if staging is not None and staging.exists():
-            shutil.rmtree(staging)
-        failure = _issue("ARTIFACT_FAILED", "Document artifact generation or verification failed.",
+    except Exception as error:  # noqa: BLE001 - report rendering and filesystem failures
+        original_error = error.original if isinstance(error, _StagingCleanupError) else error
+        failures = [_issue("ARTIFACT_FAILED", f"Artifact generation failed: {type(original_error).__name__}.",
                          path="/data/artifacts", subject_ref=docdata["snapshot"])
+                    ]
+        if staging is not None:
+            try:
+                if isinstance(error, _StagingCleanupError):
+                    raise error.cleanup
+                shutil.rmtree(staging)
+            except FileNotFoundError:
+                pass  # The publication helper already removed this staging directory.
+            except OSError as cleanup_error:
+                failures.append(_issue(
+                    "ARTIFACT_FAILED",
+                    f"Staging cleanup failed for {staging.name}: {type(cleanup_error).__name__} "
+                    f"(errno={cleanup_error.errno}); staging may remain.",
+                    path="/data/artifacts", subject_ref=docdata["snapshot"],
+                ))
         return _document_result(docdata["snapshot"], calc_ref, summary["data"]["snapshot"],
-                                "failed", [failure], meta=meta)
+                                "failed", failures, meta=meta)

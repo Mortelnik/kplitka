@@ -12,6 +12,7 @@ from typing import Any
 from uuid import uuid4
 
 from docx import Document
+from docx.shared import Pt
 
 from kp_plugin.llm.protocol_v2 import (
     EDUCATIONAL_MARKING,
@@ -247,24 +248,41 @@ def _render_document(document_data: dict[str, Any], template_path: Path, target:
             document.add_paragraph(rationale["text"])
 
     document.add_heading("Состав поставки", level=1)
-    table = document.add_table(rows=1, cols=9)
-    labels = (
-        "Товар", "Сезон", "Количество, т", "Цена за тонну", "До скидки",
-        "Скидка", "После скидки", "Включённый НДС", "Без НДС",
+    section = document.sections[-1]
+    available_width = section.page_width - section.left_margin - section.right_margin
+    widths = (30, 11, 13, 23, 23)
+    groups = (
+        (("Товар", "Сезон", "Количество, т", "Цена за тонну", "До скидки"),
+         ("product_name", "season", "quantity_tons", "unit_price", "gross_before_discount")),
+        (("Товар", "Скидка", "После скидки", "Включённый НДС", "Без НДС"),
+         ("product_name", "discount_amount", "gross_after_discount", "included_vat", "net_after_discount")),
     )
-    for cell, label in zip(table.rows[0].cells, labels, strict=True):
-        cell.text = label
+    for group_index, (headers, fields) in enumerate(groups):
+        if group_index:
+            document.add_paragraph("Стоимость по позициям, руб.")
+        table = document.add_table(rows=1, cols=5)
+        table.autofit = False
+        if "Table Grid" in document.styles:
+            table.style = "Table Grid"
+        group_widths = widths if not group_index else (28, 18, 18, 18, 18)
+        for column, percent in zip(table.columns, group_widths, strict=True):
+            column.width = available_width * percent // 100
+        for index, (cell, label) in enumerate(zip(table.rows[0].cells, headers, strict=True)):
+            cell.width = available_width * group_widths[index] // 100
+            cell.text = label
+            for run in cell.paragraphs[0].runs:
+                run.bold = True
+                run.font.size = Pt(9)
+        for line in body["lines"]:
+            for index, (cell, field) in enumerate(zip(table.add_row().cells, fields, strict=True)):
+                cell.width = available_width * group_widths[index] // 100
+                cell.text = str(line[field])
+                for run in cell.paragraphs[0].runs:
+                    run.font.size = Pt(9)
     for line in body["lines"]:
-        cells = table.add_row().cells
-        values = (
-            line["product_name"], str(line["season"]), line["quantity_tons"], line["unit_price"],
-            line["gross_before_discount"], line["discount_amount"], line["gross_after_discount"],
-            line["included_vat"], line["net_after_discount"],
-        )
-        for cell, value in zip(cells, values, strict=True):
-            cell.text = value
         document.add_paragraph(
-            f"Скидка: {line['discount_rate_percent']}%; НДС: {line['vat_rate_percent']}% ({line['vat_basis']})."
+            f"{line['product_name']}: скидка {line['discount_rate_percent']}%; "
+            f"НДС {line['vat_rate_percent']}% включён в цену. Суммы в рублях."
         )
 
     fulfillment = body["fulfillment"]
@@ -275,15 +293,42 @@ def _render_document(document_data: dict[str, Any], template_path: Path, target:
     document.add_paragraph(f"Мелкий опт: {'да' if body['small_wholesale'] else 'нет'}")
 
     document.add_heading("Итоги расчёта", level=1)
+    labels = {
+        "goods_before_discount": "Товары до скидки",
+        "goods_discount": "Скидка на товары",
+        "goods_gross": "Товары со скидкой, с НДС",
+        "goods_vat": "НДС в стоимости товаров",
+        "goods_net": "Товары без НДС",
+        "known_services_net": "Известные услуги без НДС",
+        "known_services_vat": "НДС известных услуг",
+        "known_services_gross": "Известные услуги с НДС",
+        "known_total_net": "Известные компоненты без НДС",
+        "known_total_vat": "НДС известных компонентов",
+        "known_total_gross": "Итог по известным компонентам",
+    }
     for key, value in body["totals"].items():
-        document.add_paragraph(f"{key}: {value}")
+        paragraph = document.add_paragraph()
+        run = paragraph.add_run(f"{labels[key]}: {value} руб.")
+        if key == "known_total_gross":
+            run.bold = True
+    components = {"delivery": "Доставка", "handling": "Погрузка и разгрузка", "storage": "Хранение"}
     for cost in body["costs"]:
-        document.add_paragraph(
-            f"{cost['component']}: {cost['state']}; net={cost['net']}; VAT={cost['vat']}; "
-            f"gross={cost['gross']}; reason={cost['reason']}"
-        )
+        name = components[cost["component"]]
+        if cost["state"] == "known":
+            document.add_paragraph(
+                f"{name}: без НДС {cost['net']} руб.; НДС {cost['vat']} руб.; "
+                f"с НДС {cost['gross']} руб."
+            )
+        elif cost["state"] == "unknown":
+            reason = cost["reason"].strip()
+            detail = "" if reason.casefold().rstrip(". ") == "требует согласования" else f" Причина: {reason}"
+            document.add_paragraph(f"{name}: требует согласования.{detail}")
+        else:
+            document.add_paragraph(f"{name}: не применяется. Причина: {cost['reason']}")
     if body["unknown_components"]:
-        document.add_paragraph("Неизвестные расходы требуют согласования: " + ", ".join(body["unknown_components"]))
+        document.add_paragraph("Требуют согласования: " + ", ".join(
+            components[component] for component in body["unknown_components"]
+        ))
     document.save(target)
 
 

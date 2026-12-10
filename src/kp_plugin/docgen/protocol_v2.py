@@ -39,6 +39,20 @@ def _calculation_body(calculation_result: dict[str, Any]) -> dict[str, Any]:
     return result["result"]
 
 
+def _relevant_cases(profile: dict[str, Any], task: str) -> dict[str, dict[str, Any]]:
+    """Protocol 2.0.0 has no case/product links; require an exact full-task match."""
+    cases = profile["data"]["cases"]
+    by_id = {case["case_id"]: case for case in cases}
+    if len(by_id) != len(cases):
+        raise ProtocolV2Error("RESULT_INCONSISTENT", "/data/cases", "Duplicate case IDs", stage="document")
+    normalized_task = " ".join(task.split()).casefold()
+    return {
+        case_id: case for case_id, case in by_id.items()
+        if case["use_permission"] == "permitted" and case["source_refs"]
+        and " ".join(case["problem"].split()).casefold() == normalized_task
+    }
+
+
 def build_document_data_envelope(
     profile_envelope: dict[str, Any],
     needs_envelope: dict[str, Any],
@@ -138,13 +152,14 @@ def build_document_data_envelope(
     if template is None:
         raise ProtocolV2Error("TEMPLATE_UNAVAILABLE", "/data/template", "Profile has no selected template", stage="document")
 
-    profile_cases = {case["case_id"]: case for case in profile["data"]["cases"]}
+    profile_cases = _relevant_cases(profile, task["value"])
     if len(set(case_ids)) != len(case_ids):
         raise ProtocolV2Error("RESULT_INCONSISTENT", "/data/case_ids", "Duplicate case IDs", stage="document")
     for case_id in case_ids:
         case = profile_cases.get(case_id)
-        if case is None or case["use_permission"] != "permitted" or not case["source_refs"]:
-            raise ProtocolV2Error("CASE_NOT_PERMITTED", "/data/case_ids", "Requested case is absent or not permitted", stage="document")
+        if case is None:
+            raise ProtocolV2Error("CASE_NOT_PERMITTED", "/data/case_ids", "Requested case is absent, not permitted or not relevant", stage="document")
+    selected_case_ids = sorted(case_ids or profile_cases.keys())
 
     rationale = []
     for item_id, item in selection_items.items():
@@ -154,6 +169,11 @@ def build_document_data_envelope(
             raise ProtocolV2Error("UNCONFIRMED_FACT", f"/data/items/{item_id}/candidates", "Selected item has no sourced rationale", stage="selection")
         rationale.append({"text": candidate["rationale"], "source_refs": deepcopy(candidate["source_refs"])})
 
+    products_text = "; ".join(
+        f"{profile_products[item['selected_product_id']]['name']} (сезон {profile_products[item['selected_product_id']]['season']}, "
+        f"количество {item['quantity_tons']} т)"
+        for item in selection["data"]["items"]
+    )
     document_data = {
         "profile_ref": deepcopy(profile_ref),
         "needs_ref": deepcopy(needs_ref),
@@ -165,9 +185,9 @@ def build_document_data_envelope(
         "client_offer": False,
         "buyer_name": None,
         "client_task": task["value"],
-        "solution_text": "Состав и расчёт приведены по подтверждённым позициям и переданному результату расчёта.",
+        "solution_text": f"Задача клиента: {task['value']}. Выбранные позиции: {products_text}.",
         "rationale": rationale,
-        "case_ids": list(case_ids),
+        "case_ids": selected_case_ids,
         "template": deepcopy(template),
         "seller_name": profile["data"]["seller"]["name"],
     }
@@ -192,7 +212,8 @@ def _template_path(profile: dict[str, Any], resource_root: str | Path) -> Path |
     return candidate
 
 
-def _render_document(document_data: dict[str, Any], template_path: Path, target: Path) -> None:
+def _render_document(document_data: dict[str, Any], template_path: Path, target: Path,
+                     cases: tuple[dict[str, Any], ...] = ()) -> None:
     """Render supplied values only; every monetary/quantity string is copied verbatim."""
     document = Document(template_path)
     document.add_paragraph(document_data["marking"])
@@ -207,6 +228,18 @@ def _render_document(document_data: dict[str, Any], template_path: Path, target:
     document.add_paragraph(document_data["client_task"])
     document.add_heading("Предлагаемое решение", level=1)
     document.add_paragraph(document_data["solution_text"])
+
+    if cases:
+        document.add_heading("Примеры по задаче", level=1)
+        for case in cases:
+            document.add_heading(case["title"], level=2)
+            document.add_paragraph(f"Задача: {case['problem']}")
+            document.add_paragraph(f"Решение: {case['solution']}")
+            for source in case["source_refs"]:
+                document.add_paragraph(
+                    f"Источник: {source['source_id']}; версия: {source['version']}; "
+                    f"расположение: {source['locator']}"
+                )
 
     if document_data["rationale"]:
         document.add_heading("Основания подбора", level=1)
@@ -311,11 +344,18 @@ def publish_document_result(
     _require_same_request(profile, document_data, summary, calculation_result, {"meta": meta})
     docdata = document_data["data"]
     calc_ref = calculation_result["data"]["snapshot"]
+    _require_ref(docdata["profile_ref"], profile["data"]["snapshot"], "/data/profile_ref")
     _require_ref(docdata["calculation_ref"], calc_ref, "/data/calculation_ref")
     _require_ref(summary["data"]["document_data_ref"], docdata["snapshot"], "/data/summary_ref")
     _require_ref(summary["data"]["calculation_ref"], calc_ref, "/data/summary/calculation_ref")
     if docdata["calculation"] != summary["data"]["calculation"] or docdata["calculation"] != calculation_result["data"]["result"]:
         raise ProtocolV2Error("RESULT_INCONSISTENT", "/data/calculation", "Document/summary differ from P2 result", stage="document")
+    relevant_cases = _relevant_cases(profile, docdata["client_task"])
+    if len(set(docdata["case_ids"])) != len(docdata["case_ids"]) or any(
+        case_id not in relevant_cases for case_id in docdata["case_ids"]
+    ):
+        raise ProtocolV2Error("CASE_NOT_PERMITTED", "/data/case_ids", "Document case is absent, not permitted or not relevant", stage="document")
+    cases = tuple(relevant_cases[case_id] for case_id in docdata["case_ids"])
 
     issues = []
     if profile["data"]["dataset_approval_ref"] is None:
@@ -343,7 +383,7 @@ def publish_document_result(
         final = root / f"run-{run_id}"
         docx_path = staging / "offer.docx"
         summary_path = staging / "summary.json"
-        _render_document(docdata, template_path, docx_path)
+        _render_document(docdata, template_path, docx_path, cases)
         summary_path.write_bytes(canonical_json_bytes(summary))
         Document(docx_path)
         if json.loads(summary_path.read_text(encoding="utf-8")) != summary:

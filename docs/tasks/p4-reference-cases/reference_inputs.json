@@ -1,0 +1,411 @@
+{
+  "dataset_id": "p4-reference-f3-f6",
+  "version": "1.1.0",
+  "base_commit": "861d605",
+  "business_contract": "kalitka.education.business/2026-12-07",
+  "data_kind": "fictional_educational",
+  "currency": "RUB",
+  "price_unit": "RUB/t",
+  "quantity_unit": "t",
+  "timezone": "Asia/Vladivostok",
+  "defaults": {
+    "product_id": "P4-FISH-001",
+    "category": "other_goods",
+    "unit_price": "110000.00",
+    "quantity_tons": "25",
+    "vat_basis": "included",
+    "vat_rate_percent": "10",
+    "discount_rate_percent": "0",
+    "order_date": "2026-03-15",
+    "valid_from": "2026-01-01",
+    "valid_to": "2026-06-30"
+  },
+  "cases": [
+    {
+      "id": "F3-01",
+      "description": "Включенный НДС 10% без скидки",
+      "scope": "business",
+      "overrides": {}
+    },
+    {
+      "id": "F3-02",
+      "description": "Включенный НДС 22% без скидки",
+      "scope": "business",
+      "overrides": {
+        "product_id": "P4-SEAFOOD-001",
+        "category": "seafood",
+        "unit_price": "244000.00",
+        "vat_rate_percent": "22"
+      }
+    },
+    {
+      "id": "F3-03",
+      "description": "Включенный НДС 10% после скидки",
+      "scope": "business",
+      "overrides": {
+        "discount_rate_percent": "3"
+      }
+    },
+    {
+      "id": "F3-04",
+      "description": "Включенный НДС 22% после скидки",
+      "scope": "business",
+      "overrides": {
+        "product_id": "P4-SEAFOOD-001",
+        "category": "seafood",
+        "unit_price": "244000.00",
+        "vat_rate_percent": "22",
+        "discount_rate_percent": "3"
+      }
+    },
+    {
+      "id": "F3-05",
+      "description": "НДС начисляется сверху",
+      "scope": "technical_only",
+      "overrides": {
+        "unit_price": "100000.00",
+        "vat_basis": "excluded"
+      }
+    },
+    {
+      "id": "F4-01",
+      "description": "Две разные действующие цены одного SKU",
+      "scope": "business",
+      "price_rows": [
+        {
+          "unit_price": "110000.00",
+          "valid_from": "2026-01-01",
+          "valid_to": "2026-06-30"
+        },
+        {
+          "unit_price": "120000.00",
+          "valid_from": "2026-02-01",
+          "valid_to": "2026-06-30"
+        }
+      ]
+    },
+    {
+      "id": "F4-02",
+      "description": "Полностью одинаковые строки прайса",
+      "scope": "policy_unresolved",
+      "price_rows": [
+        {
+          "unit_price": "110000.00",
+          "valid_from": "2026-01-01",
+          "valid_to": "2026-06-30"
+        },
+        {
+          "unit_price": "110000.00",
+          "valid_from": "2026-01-01",
+          "valid_to": "2026-06-30"
+        }
+      ]
+    },
+    {
+      "id": "F4-03",
+      "description": "Две цены с непересекающимися периодами",
+      "scope": "not_implemented",
+      "price_rows": [
+        {
+          "unit_price": "110000.00",
+          "valid_from": "2026-01-01",
+          "valid_to": "2026-06-30"
+        },
+        {
+          "unit_price": "120000.00",
+          "valid_from": "2026-07-01",
+          "valid_to": "2026-12-31"
+        }
+      ]
+    },
+    {
+      "id": "F5-01",
+      "description": "Дата внутри периода действия цены",
+      "scope": "business",
+      "overrides": {
+        "order_date": "2026-03-15"
+      }
+    },
+    {
+      "id": "F5-02",
+      "description": "Первый день действия цены",
+      "scope": "business",
+      "overrides": {
+        "order_date": "2026-01-01"
+      }
+    },
+    {
+      "id": "F5-03",
+      "description": "Последний день действия цены",
+      "scope": "business",
+      "overrides": {
+        "order_date": "2026-06-30"
+      }
+    },
+    {
+      "id": "F5-04",
+      "description": "Цена еще не действует",
+      "scope": "business",
+      "overrides": {
+        "order_date": "2025-12-31"
+      }
+    },
+    {
+      "id": "F5-05",
+      "description": "Цена просрочена",
+      "scope": "business",
+      "overrides": {
+        "order_date": "2026-07-01"
+      }
+    },
+    {
+      "id": "F5-06",
+      "description": "Отсутствует начальная дата",
+      "scope": "business",
+      "overrides": {
+        "valid_from": null
+      }
+    },
+    {
+      "id": "F5-07",
+      "description": "Отсутствует конечная дата",
+      "scope": "business",
+      "overrides": {
+        "valid_to": null
+      }
+    },
+    {
+      "id": "F6-01",
+      "description": "Округление исходной стоимости",
+      "scope": "business",
+      "overrides": {
+        "unit_price": "100000.01",
+        "quantity_tons": "1.234"
+      }
+    },
+    {
+      "id": "F6-02",
+      "description": "Округление суммы скидки",
+      "scope": "business",
+      "overrides": {
+        "unit_price": "100000.50",
+        "quantity_tons": "3",
+        "discount_rate_percent": "3"
+      }
+    },
+    {
+      "id": "F6-03",
+      "description": "Округление включенного НДС 22%",
+      "scope": "business",
+      "overrides": {
+        "product_id": "P4-SEAFOOD-001",
+        "category": "seafood",
+        "unit_price": "123456.78",
+        "quantity_tons": "3",
+        "vat_rate_percent": "22"
+      }
+    },
+    {
+      "id": "F6-04",
+      "description": "Граница округления половины копейки",
+      "scope": "business",
+      "overrides": {
+        "unit_price": "100000.01",
+        "quantity_tons": "1.500"
+      }
+    },
+    {
+      "id": "F6-05",
+      "description": "Последовательное округление всех компонентов",
+      "scope": "business",
+      "overrides": {
+        "product_id": "P4-SEAFOOD-001",
+        "category": "seafood",
+        "unit_price": "123456.79",
+        "quantity_tons": "2.345",
+        "vat_rate_percent": "22",
+        "discount_rate_percent": "3"
+      }
+    },
+    {
+      "id": "DISC-01",
+      "description": "New customer without discounts",
+      "scope": "discount_logic",
+      "overrides": {
+        "unit_price": "110000.00",
+        "quantity_tons": "25",
+        "vat_basis": "included",
+        "vat_rate_percent": "10",
+        "container_capacity_tons": "25",
+        "client_tenure_years": "0",
+        "seasonal_discount_applicable": false,
+        "discount_rate_percent": null
+      }
+    },
+    {
+      "id": "DISC-02",
+      "description": "Tenure below one year",
+      "scope": "discount_logic",
+      "overrides": {
+        "unit_price": "110000.00",
+        "quantity_tons": "25",
+        "vat_basis": "included",
+        "vat_rate_percent": "10",
+        "container_capacity_tons": "25",
+        "client_tenure_years": "0.99",
+        "seasonal_discount_applicable": false,
+        "discount_rate_percent": null
+      }
+    },
+    {
+      "id": "DISC-03",
+      "description": "Loyalty threshold at one year",
+      "scope": "discount_logic",
+      "overrides": {
+        "unit_price": "110000.00",
+        "quantity_tons": "25",
+        "vat_basis": "included",
+        "vat_rate_percent": "10",
+        "container_capacity_tons": "25",
+        "client_tenure_years": "1",
+        "seasonal_discount_applicable": false,
+        "discount_rate_percent": null
+      }
+    },
+    {
+      "id": "DISC-04",
+      "description": "Volume below five full containers",
+      "scope": "discount_logic",
+      "overrides": {
+        "unit_price": "110000.00",
+        "quantity_tons": "124.999",
+        "vat_basis": "included",
+        "vat_rate_percent": "10",
+        "container_capacity_tons": "25",
+        "client_tenure_years": "0",
+        "seasonal_discount_applicable": false,
+        "discount_rate_percent": null
+      }
+    },
+    {
+      "id": "DISC-05",
+      "description": "Volume threshold at five containers",
+      "scope": "discount_logic",
+      "overrides": {
+        "unit_price": "110000.00",
+        "quantity_tons": "125",
+        "vat_basis": "included",
+        "vat_rate_percent": "10",
+        "container_capacity_tons": "25",
+        "client_tenure_years": "0",
+        "seasonal_discount_applicable": false,
+        "discount_rate_percent": null
+      }
+    },
+    {
+      "id": "DISC-06",
+      "description": "Loyalty and volume discounts",
+      "scope": "discount_logic",
+      "overrides": {
+        "unit_price": "110000.00",
+        "quantity_tons": "125",
+        "vat_basis": "included",
+        "vat_rate_percent": "10",
+        "container_capacity_tons": "25",
+        "client_tenure_years": "2",
+        "seasonal_discount_applicable": false,
+        "discount_rate_percent": null
+      }
+    },
+    {
+      "id": "DISC-07",
+      "description": "Seasonal discount only",
+      "scope": "discount_logic",
+      "overrides": {
+        "unit_price": "110000.00",
+        "quantity_tons": "25",
+        "vat_basis": "included",
+        "vat_rate_percent": "10",
+        "container_capacity_tons": "25",
+        "client_tenure_years": "0",
+        "seasonal_discount_applicable": true,
+        "discount_rate_percent": null
+      }
+    },
+    {
+      "id": "DISC-08",
+      "description": "Loyalty and seasonal discounts",
+      "scope": "discount_logic",
+      "overrides": {
+        "unit_price": "110000.00",
+        "quantity_tons": "25",
+        "vat_basis": "included",
+        "vat_rate_percent": "10",
+        "container_capacity_tons": "25",
+        "client_tenure_years": "2",
+        "seasonal_discount_applicable": true,
+        "discount_rate_percent": null
+      }
+    },
+    {
+      "id": "DISC-09",
+      "description": "Volume and seasonal discounts",
+      "scope": "discount_logic",
+      "overrides": {
+        "unit_price": "110000.00",
+        "quantity_tons": "125",
+        "vat_basis": "included",
+        "vat_rate_percent": "10",
+        "container_capacity_tons": "25",
+        "client_tenure_years": "0",
+        "seasonal_discount_applicable": true,
+        "discount_rate_percent": null
+      }
+    },
+    {
+      "id": "DISC-10",
+      "description": "All three discounts, maximum 11 percent",
+      "scope": "discount_logic",
+      "overrides": {
+        "unit_price": "110000.00",
+        "quantity_tons": "125",
+        "vat_basis": "included",
+        "vat_rate_percent": "10",
+        "container_capacity_tons": "25",
+        "client_tenure_years": "2",
+        "seasonal_discount_applicable": true,
+        "discount_rate_percent": null
+      }
+    },
+    {
+      "id": "DISC-11",
+      "description": "Small wholesale threshold at one ton",
+      "scope": "discount_logic",
+      "overrides": {
+        "unit_price": "110000.00",
+        "quantity_tons": "1",
+        "vat_basis": "included",
+        "vat_rate_percent": "10",
+        "container_capacity_tons": "25",
+        "client_tenure_years": "2",
+        "seasonal_discount_applicable": true,
+        "discount_rate_percent": null
+      }
+    },
+    {
+      "id": "DISC-12",
+      "description": "Loyalty above small wholesale threshold",
+      "scope": "discount_logic",
+      "overrides": {
+        "unit_price": "110000.00",
+        "quantity_tons": "1.001",
+        "vat_basis": "included",
+        "vat_rate_percent": "10",
+        "container_capacity_tons": "25",
+        "client_tenure_years": "2",
+        "seasonal_discount_applicable": false,
+        "discount_rate_percent": null
+      }
+    }
+  ]
+}

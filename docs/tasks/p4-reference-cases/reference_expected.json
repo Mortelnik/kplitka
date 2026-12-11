@@ -1,0 +1,412 @@
+{
+  "dataset_id": "p4-reference-f3-f6",
+  "version": "1.1.0",
+  "base_commit": "861d605",
+  "business_contract": "kalitka.education.business/2026-12-07",
+  "calculation_method": "Independent Decimal calculation",
+  "rounding": "ROUND_HALF_UP",
+  "decimal_places": 2,
+  "currency": "RUB",
+  "calculation_scope": "goods_only",
+  "expected": [
+    {
+      "id": "F3-01",
+      "status": "OK",
+      "gross_before_discount": "2750000.00",
+      "discount_amount": "0.00",
+      "gross_after_discount": "2750000.00",
+      "included_vat": "250000.00",
+      "net_after_discount": "2500000.00",
+      "basis": "M2: included VAT 10%"
+    },
+    {
+      "id": "F3-02",
+      "status": "OK",
+      "gross_before_discount": "6100000.00",
+      "discount_amount": "0.00",
+      "gross_after_discount": "6100000.00",
+      "included_vat": "1100000.00",
+      "net_after_discount": "5000000.00",
+      "basis": "M2: included VAT 22%"
+    },
+    {
+      "id": "F3-03",
+      "status": "OK",
+      "gross_before_discount": "2750000.00",
+      "discount_amount": "82500.00",
+      "gross_after_discount": "2667500.00",
+      "included_vat": "242500.00",
+      "net_after_discount": "2425000.00",
+      "basis": "M2: discount before VAT extraction"
+    },
+    {
+      "id": "F3-04",
+      "status": "OK",
+      "gross_before_discount": "6100000.00",
+      "discount_amount": "183000.00",
+      "gross_after_discount": "5917000.00",
+      "included_vat": "1067000.00",
+      "net_after_discount": "4850000.00",
+      "basis": "M2: discount before VAT extraction"
+    },
+    {
+      "id": "F3-05",
+      "status": "OK",
+      "scope": "technical_only",
+      "net_before_discount": "2500000.00",
+      "discount_amount": "0.00",
+      "net_after_discount": "2500000.00",
+      "added_vat": "250000.00",
+      "gross_after_discount": "2750000.00",
+      "basis": "F3: technical VAT-exclusive calculation"
+    },
+    {
+      "id": "F4-01",
+      "status": "BLOCKED",
+      "reason": "CONFLICTING_ACTIVE_PRICES",
+      "calculation_allowed": false,
+      "basis": "M3: conflicting applicable prices"
+    },
+    {
+      "id": "F4-02",
+      "status": "POLICY_UNRESOLVED",
+      "reason": "IDENTICAL_PRICE_DUPLICATES",
+      "calculation_allowed": null,
+      "basis": "M3: identical duplicate policy unresolved"
+    },
+    {
+      "id": "F4-03",
+      "status": "NOT_IMPLEMENTED",
+      "reason": "PRICE_VERSION_SELECTION",
+      "target_business_result": {
+        "status": "OK",
+        "selected_unit_price": "110000.00",
+        "gross_before_discount": "2750000.00",
+        "discount_amount": "0.00",
+        "gross_after_discount": "2750000.00",
+        "included_vat": "250000.00",
+        "net_after_discount": "2500000.00"
+      },
+      "basis": "M3: select applicable price by order date"
+    },
+    {
+      "id": "F5-01",
+      "status": "OK",
+      "price_applicable": true,
+      "gross_before_discount": "2750000.00",
+      "discount_amount": "0.00",
+      "gross_after_discount": "2750000.00",
+      "included_vat": "250000.00",
+      "net_after_discount": "2500000.00",
+      "basis": "M3: date inside validity period"
+    },
+    {
+      "id": "F5-02",
+      "status": "OK",
+      "price_applicable": true,
+      "gross_before_discount": "2750000.00",
+      "discount_amount": "0.00",
+      "gross_after_discount": "2750000.00",
+      "included_vat": "250000.00",
+      "net_after_discount": "2500000.00",
+      "basis": "M3: inclusive start date"
+    },
+    {
+      "id": "F5-03",
+      "status": "OK",
+      "price_applicable": true,
+      "gross_before_discount": "2750000.00",
+      "discount_amount": "0.00",
+      "gross_after_discount": "2750000.00",
+      "included_vat": "250000.00",
+      "net_after_discount": "2500000.00",
+      "basis": "M3: inclusive end date"
+    },
+    {
+      "id": "F5-04",
+      "status": "BLOCKED",
+      "price_applicable": false,
+      "reason": "PRICE_NOT_YET_VALID",
+      "calculation_allowed": false,
+      "basis": "M3: order date before valid_from"
+    },
+    {
+      "id": "F5-05",
+      "status": "BLOCKED",
+      "price_applicable": false,
+      "reason": "PRICE_EXPIRED",
+      "calculation_allowed": false,
+      "basis": "M3: order date after valid_to"
+    },
+    {
+      "id": "F5-06",
+      "status": "BLOCKED",
+      "price_applicable": false,
+      "reason": "MISSING_VALID_FROM",
+      "calculation_allowed": false,
+      "basis": "M3: missing validity boundary"
+    },
+    {
+      "id": "F5-07",
+      "status": "BLOCKED",
+      "price_applicable": false,
+      "reason": "MISSING_VALID_TO",
+      "calculation_allowed": false,
+      "basis": "M3: missing validity boundary"
+    },
+    {
+      "id": "F6-01",
+      "status": "OK",
+      "gross_before_discount": "123400.01",
+      "discount_amount": "0.00",
+      "gross_after_discount": "123400.01",
+      "included_vat": "11218.18",
+      "net_after_discount": "112181.83",
+      "basis": "M2: round base amount"
+    },
+    {
+      "id": "F6-02",
+      "status": "OK",
+      "gross_before_discount": "300001.50",
+      "discount_amount": "9000.05",
+      "gross_after_discount": "291001.45",
+      "included_vat": "26454.68",
+      "net_after_discount": "264546.77",
+      "basis": "M2: round discount before subtraction"
+    },
+    {
+      "id": "F6-03",
+      "status": "OK",
+      "gross_before_discount": "370370.34",
+      "discount_amount": "0.00",
+      "gross_after_discount": "370370.34",
+      "included_vat": "66788.09",
+      "net_after_discount": "303582.25",
+      "basis": "M2: round included VAT 22%"
+    },
+    {
+      "id": "F6-04",
+      "status": "OK",
+      "gross_before_discount": "150000.02",
+      "discount_amount": "0.00",
+      "gross_after_discount": "150000.02",
+      "included_vat": "13636.37",
+      "net_after_discount": "136363.65",
+      "basis": "M2: half-kopeck ROUND_HALF_UP boundary"
+    },
+    {
+      "id": "F6-05",
+      "status": "OK",
+      "gross_before_discount": "289506.17",
+      "discount_amount": "8685.19",
+      "gross_after_discount": "280820.98",
+      "included_vat": "50639.85",
+      "net_after_discount": "230181.13",
+      "basis": "M2: sequential rounding of all components"
+    },
+    {
+      "id": "DISC-01",
+      "status": "OK",
+      "basis": "New customer without discounts",
+      "full_containers": 1,
+      "loyalty_rate_percent": "0",
+      "volume_rate_percent": "0",
+      "seasonal_rate_percent": "0",
+      "discount_rate_percent": "0",
+      "gross_before_discount": "2750000.00",
+      "discount_amount": "0.00",
+      "gross_after_discount": "2750000.00",
+      "included_vat": "250000.00",
+      "net_after_discount": "2500000.00"
+    },
+    {
+      "id": "DISC-02",
+      "status": "OK",
+      "basis": "Tenure below one year",
+      "full_containers": 1,
+      "loyalty_rate_percent": "0",
+      "volume_rate_percent": "0",
+      "seasonal_rate_percent": "0",
+      "discount_rate_percent": "0",
+      "gross_before_discount": "2750000.00",
+      "discount_amount": "0.00",
+      "gross_after_discount": "2750000.00",
+      "included_vat": "250000.00",
+      "net_after_discount": "2500000.00"
+    },
+    {
+      "id": "DISC-03",
+      "status": "OK",
+      "basis": "Loyalty threshold at one year",
+      "full_containers": 1,
+      "loyalty_rate_percent": "3",
+      "volume_rate_percent": "0",
+      "seasonal_rate_percent": "0",
+      "discount_rate_percent": "3",
+      "gross_before_discount": "2750000.00",
+      "discount_amount": "82500.00",
+      "gross_after_discount": "2667500.00",
+      "included_vat": "242500.00",
+      "net_after_discount": "2425000.00"
+    },
+    {
+      "id": "DISC-04",
+      "status": "OK",
+      "basis": "Volume below five full containers",
+      "full_containers": 4,
+      "loyalty_rate_percent": "0",
+      "volume_rate_percent": "0",
+      "seasonal_rate_percent": "0",
+      "discount_rate_percent": "0",
+      "gross_before_discount": "13749890.00",
+      "discount_amount": "0.00",
+      "gross_after_discount": "13749890.00",
+      "included_vat": "1249990.00",
+      "net_after_discount": "12499900.00"
+    },
+    {
+      "id": "DISC-05",
+      "status": "OK",
+      "basis": "Volume threshold at five containers",
+      "full_containers": 5,
+      "loyalty_rate_percent": "0",
+      "volume_rate_percent": "5",
+      "seasonal_rate_percent": "0",
+      "discount_rate_percent": "5",
+      "gross_before_discount": "13750000.00",
+      "discount_amount": "687500.00",
+      "gross_after_discount": "13062500.00",
+      "included_vat": "1187500.00",
+      "net_after_discount": "11875000.00"
+    },
+    {
+      "id": "DISC-06",
+      "status": "NOT_IMPLEMENTED",
+      "basis": "Loyalty and volume discounts",
+      "reason": "DISCOUNT_STACKING",
+      "target_business_result": {
+        "status": "OK",
+        "full_containers": 5,
+        "loyalty_rate_percent": "3",
+        "volume_rate_percent": "5",
+        "seasonal_rate_percent": "0",
+        "discount_rate_percent": "8",
+        "gross_before_discount": "13750000.00",
+        "discount_amount": "1100000.00",
+        "gross_after_discount": "12650000.00",
+        "included_vat": "1150000.00",
+        "net_after_discount": "11500000.00"
+      }
+    },
+    {
+      "id": "DISC-07",
+      "status": "NOT_IMPLEMENTED",
+      "basis": "Seasonal discount only",
+      "reason": "SEASONAL_DISCOUNT",
+      "target_business_result": {
+        "status": "OK",
+        "full_containers": 1,
+        "loyalty_rate_percent": "0",
+        "volume_rate_percent": "0",
+        "seasonal_rate_percent": "3",
+        "discount_rate_percent": "3",
+        "gross_before_discount": "2750000.00",
+        "discount_amount": "82500.00",
+        "gross_after_discount": "2667500.00",
+        "included_vat": "242500.00",
+        "net_after_discount": "2425000.00"
+      }
+    },
+    {
+      "id": "DISC-08",
+      "status": "NOT_IMPLEMENTED",
+      "basis": "Loyalty and seasonal discounts",
+      "reason": "SEASONAL_DISCOUNT",
+      "target_business_result": {
+        "status": "OK",
+        "full_containers": 1,
+        "loyalty_rate_percent": "3",
+        "volume_rate_percent": "0",
+        "seasonal_rate_percent": "3",
+        "discount_rate_percent": "6",
+        "gross_before_discount": "2750000.00",
+        "discount_amount": "165000.00",
+        "gross_after_discount": "2585000.00",
+        "included_vat": "235000.00",
+        "net_after_discount": "2350000.00"
+      }
+    },
+    {
+      "id": "DISC-09",
+      "status": "NOT_IMPLEMENTED",
+      "basis": "Volume and seasonal discounts",
+      "reason": "SEASONAL_DISCOUNT",
+      "target_business_result": {
+        "status": "OK",
+        "full_containers": 5,
+        "loyalty_rate_percent": "0",
+        "volume_rate_percent": "5",
+        "seasonal_rate_percent": "3",
+        "discount_rate_percent": "8",
+        "gross_before_discount": "13750000.00",
+        "discount_amount": "1100000.00",
+        "gross_after_discount": "12650000.00",
+        "included_vat": "1150000.00",
+        "net_after_discount": "11500000.00"
+      }
+    },
+    {
+      "id": "DISC-10",
+      "status": "NOT_IMPLEMENTED",
+      "basis": "All three discounts, maximum 11 percent",
+      "reason": "SEASONAL_DISCOUNT",
+      "target_business_result": {
+        "status": "OK",
+        "full_containers": 5,
+        "loyalty_rate_percent": "3",
+        "volume_rate_percent": "5",
+        "seasonal_rate_percent": "3",
+        "discount_rate_percent": "11",
+        "gross_before_discount": "13750000.00",
+        "discount_amount": "1512500.00",
+        "gross_after_discount": "12237500.00",
+        "included_vat": "1112500.00",
+        "net_after_discount": "11125000.00"
+      }
+    },
+    {
+      "id": "DISC-11",
+      "status": "OK",
+      "basis": "Small wholesale threshold at one ton",
+      "full_containers": 0,
+      "loyalty_rate_percent": "0",
+      "volume_rate_percent": "0",
+      "seasonal_rate_percent": "0",
+      "discount_rate_percent": "0",
+      "gross_before_discount": "110000.00",
+      "discount_amount": "0.00",
+      "gross_after_discount": "110000.00",
+      "included_vat": "10000.00",
+      "net_after_discount": "100000.00"
+    },
+    {
+      "id": "DISC-12",
+      "status": "POLICY_UNRESOLVED",
+      "basis": "Loyalty above small wholesale threshold",
+      "reason": "LOYALTY_BELOW_FULL_CONTAINER",
+      "conditional_business_result": {
+        "condition": "Loyalty is applicable above one ton without a full container",
+        "full_containers": 0,
+        "loyalty_rate_percent": "3",
+        "volume_rate_percent": "0",
+        "seasonal_rate_percent": "0",
+        "discount_rate_percent": "3",
+        "gross_before_discount": "110110.00",
+        "discount_amount": "3303.30",
+        "gross_after_discount": "106806.70",
+        "included_vat": "9709.70",
+        "net_after_discount": "97097.00"
+      }
+    }
+  ]
+}

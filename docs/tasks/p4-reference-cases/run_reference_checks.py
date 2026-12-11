@@ -139,13 +139,11 @@ def compare_money(data, actual, ref):
     return differences
 
 
-def check_calculation(case):
+def check_calculation(case, *, isolate_discount_arithmetic=False):
 
     cid = case["id"]
     data = get_data(case)
     ref = refs[cid]
-
-    catalog, prices, rules = build_p2_inputs(data)
 
     rate = D(data["discount_rate_percent"])
     quantity = D(data["quantity_tons"])
@@ -157,6 +155,12 @@ def check_calculation(case):
     # Fixed-discount arithmetic scenarios.
     # Loyalty is used as an explicit test fixture.
     tenure = D("1") if rate == 3 else D("0")
+
+    if isolate_discount_arithmetic:
+        # Exactly one synthetic full container activates loyalty without volume
+        # discount. Preserve the order quantity and all monetary inputs.
+        data["container_capacity_tons"] = data["quantity_tons"]
+        capacity = quantity
 
     if rate == 3 and quantity < capacity:
 
@@ -170,6 +174,7 @@ def check_calculation(case):
             )
         }
 
+    catalog, prices, rules = build_p2_inputs(data)
     actual = calculate_offer(
         product_id=data["product_id"],
         quantity_tons=quantity,
@@ -554,6 +559,7 @@ def check_discount_logic(case):
 
 def main():
 
+    arithmetic_checks = []
     for case in inputs["cases"]:
 
         cid = case["id"]
@@ -600,6 +606,13 @@ def main():
         if result["status"] == "FAIL":
             print("  Actual:", result.get("actual"))
 
+        if cid in {"F6-02", "F6-05"}:
+            try:
+                arithmetic = check_calculation(case, isolate_discount_arithmetic=True)
+            except Exception as exc:
+                arithmetic = {"id": cid, "status": "ERROR", "error": repr(exc)}
+            arithmetic_checks.append(arithmetic)
+
     counts = Counter(
         row["status"] for row in results
     )
@@ -613,10 +626,20 @@ def main():
     print("UNVERIFIED:", counts["UNVERIFIED"])
     print("DEFERRED:", counts["DEFERRED"])
 
+    print()
+    print("SUPPLEMENTAL F6 ARITHMETIC (synthetic container capacity)")
+    for check in arithmetic_checks:
+        print(check["id"], check["status"])
+        for diff in check.get("differences", []):
+            print("  ", diff)
+        if check["status"] != "PASS":
+            print("  ", check.get("error", check.get("actual")))
+
     return int(
         counts["FAIL"] > 0
         or counts["ERROR"] > 0
         or counts["UNVERIFIED"] > 0
+        or any(check["status"] != "PASS" for check in arithmetic_checks)
     )
 
 

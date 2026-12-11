@@ -12,7 +12,7 @@ from typing import Any
 from uuid import uuid4
 
 from docx import Document
-from docx.shared import Pt
+from docx.shared import Inches, Pt
 
 from kp_plugin.llm.protocol_v2 import (
     EDUCATIONAL_MARKING,
@@ -249,7 +249,15 @@ def _render_document(document_data: dict[str, Any], template_path: Path, target:
 
     document.add_heading("Состав поставки", level=1)
     section = document.sections[-1]
-    available_width = section.page_width - section.left_margin - section.right_margin
+    page_width = section.page_width
+    left_margin = section.left_margin
+    right_margin = section.right_margin
+    # Match python-docx's table defaults when the template omits these values.
+    available_width = (
+        (Inches(8.5) if page_width is None else page_width)
+        - (Inches(1) if left_margin is None else left_margin)
+        - (Inches(1) if right_margin is None else right_margin)
+    )
     widths = (30, 11, 13, 23, 23)
     groups = (
         (("Товар", "Сезон", "Количество, т", "Цена за тонну", "До скидки"),

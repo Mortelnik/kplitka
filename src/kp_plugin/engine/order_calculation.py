@@ -1,11 +1,12 @@
 """Order-level calculation for the agreed educational protocol 2.0.0."""
 
+import json
 from collections import Counter
 from datetime import date, timedelta
 from decimal import Decimal
 from hashlib import sha256
-from pathlib import Path
 
+from kp_plugin import __version__
 from kp_plugin.engine.catalog_units import money, pricing_quantity
 
 
@@ -43,7 +44,7 @@ def resolve_price(prices, product, order_date):
     return price
 
 
-def available_stock(stocks, product_id, order_date):
+def available_stock(stocks, product_id, order_date, *, max_age_days=None):
     rows = [s for s in stocks if s["product_id"] == product_id]
     if not rows:
         raise OrderBlocked("STOCK_UNKNOWN", "/data/stocks", "Нет складских записей для SKU.")
@@ -57,6 +58,13 @@ def available_stock(stocks, product_id, order_date):
         if (row["checked_for_order_date"] != order_date or not row["review_record_ref"]
                 or row["on_hand_tons"] is None or row["reserved_other_tons"] is None):
             raise OrderBlocked("STOCK_UNKNOWN", "/data/stocks", "Остаток и резервы не подтверждены на дату заказа.")
+        if max_age_days is not None:
+            snapshot_date = row.get("snapshot_date")
+            if not snapshot_date or snapshot_date > order_date:
+                raise OrderBlocked("STOCK_UNKNOWN", "/data/stocks/snapshot_date", "Проверьте дату снимка остатков.")
+            age = date.fromisoformat(order_date) - date.fromisoformat(snapshot_date)
+            if age.days > max_age_days:
+                raise OrderBlocked("STOCK_STALE", "/data/stocks/snapshot_date", "Нужен более свежий снимок остатков.")
         balance = Decimal(row["on_hand_tons"]) - Decimal(row["reserved_other_tons"])
         if balance < 0:
             raise OrderBlocked("STOCK_UNKNOWN", "/data/stocks", "Резерв превышает остаток.")
@@ -193,13 +201,16 @@ def calculate_order(profile, request, *, file_policy=None):
     small = total_mass <= 1
     order_date = request["order_date"]
     ordered = date.fromisoformat(order_date)
+    max_age_days = profile.get("stock_max_age_days")
+    if max_age_days is not None and (type(max_age_days) is not int or max_age_days < 0):
+        raise OrderBlocked("POLICY_UNRESOLVED", "/rules/stock_max_age_days", "Укажите целое число дней от нуля.")
     prepared = {}
     for product_id, quantity in ordered_quantities.items():
         product = products.get(product_id)
         if not product or product["status"] != "active":
             raise OrderBlocked("PRODUCT_NOT_FOUND", "/data/lines", "Товар не найден среди активных SKU.")
         price = resolve_price(profile["prices"], product, order_date)
-        stock, sources = available_stock(profile["stocks"], product_id, order_date)
+        stock, sources = available_stock(profile["stocks"], product_id, order_date, max_age_days=max_age_days)
         if quantity > stock:
             raise OrderBlocked("STOCK_INSUFFICIENT", "/data/stocks", "Суммарное количество SKU превышает доступный остаток.")
         seasonal = file_policy is None and not small and ordered.month <= 6 and product["season"] < ordered.year and quantity == stock
@@ -214,17 +225,20 @@ def calculate_order(profile, request, *, file_policy=None):
         loyalty_sources = [request["customer_card_ref"]] if loyalty else []
         sources = {"loyalty": [rules, *loyalty_sources], "seasonal_full_stock": [rules, *stock_sources], "volume": [rules]}
         lines.append(calculate_line(line, product, price, rates, sources, stock_sources))
+    snapshot = json.dumps(profile, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    profile_hash = sha256(snapshot.encode("utf-8")).hexdigest()
+    version = f"{__version__}+profile.sha256.{profile_hash}"
     if file_policy is not None:
         from kp_plugin.engine.seafood_delivery import calculate_delivery
 
-        return calculate_delivery(lines, total_mass, capacity, containers, remainder, pickup, file_policy)
+        return {**calculate_delivery(lines, total_mass, capacity, containers, remainder, pickup, file_policy),
+                "implementation_version": version}
     costs = calculate_costs(request["logistics"], containers, rules)
     unknown = [cost["component"] for cost in costs if cost["state"] == "unknown"]
-    code_hash = sha256(Path(__file__).read_bytes()).hexdigest()
     request_hash = request["snapshot"]["sha256"]
     return {
-        "calculation_id": sha256(f"{request_hash}:{code_hash}".encode()).hexdigest(),
-        "implementation_version": f"sha256:{code_hash}",
+        "calculation_id": sha256(f"{request_hash}:{version}".encode("ascii")).hexdigest(),
+        "implementation_version": version,
         **{key: request[key] for key in ("profile_ref", "needs_ref", "selection_ref", "order_date", "issued_on")},
         "expires_on": expiry(request["issued_on"]), "currency": "RUB",
         "rounding_policy": "line_gross_then_discount_then_included_vat_HALF_UP_2",

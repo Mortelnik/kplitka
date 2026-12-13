@@ -95,6 +95,9 @@ def import_seafood(content, folder):
         return {"line_id": f"xlsx-{number}", "product_id": required(row, "Артикул / ID"),
                 "warehouse": required(row, "Склад"), "batch": required(row, "Партия"),
                 "stock_tons": total - reserved, "status": "active",
+                "on_hand_tons": total, "reserved_other_tons": reserved,
+                "saleability": {"пригоден": "saleable", "непригоден": "not_saleable"}.get(
+                    str(row.get("Пригодность") or "").strip().casefold(), "unknown"),
                 "actual_date": workbook_date(row.get("Актуально на"), epoch),
                 "source_ref": source("Остатки", number, row)}
 
@@ -111,6 +114,12 @@ def import_seafood(content, folder):
                        "Правила и поставка", ("key",))
     delivery = logistics({row["key"]: row for row in policies}, epoch)
     rules = {"pricing": {"currency": "RUB"}, "discounts": {"rules": []}, "seafood_logistics": delivery}
+    age = next((row for row in policies if row["key"] == "Максимальный возраст остатков, дней"), None)
+    if age is not None:
+        days = decimal_value(required(age, "value"), "возраст остатков")
+        if days < 0 or days != days.to_integral_value():
+            raise ValueError("Максимальный возраст остатков должен быть целым неотрицательным числом")
+        rules["stock_max_age_days"] = int(days)
     folder.mkdir()
     for filename, rows in (("catalog.csv", catalog), ("price.csv", prices), ("warehouse_stock.csv", stocks)):
         with (folder / filename).open("w", encoding="utf-8-sig", newline="") as stream:

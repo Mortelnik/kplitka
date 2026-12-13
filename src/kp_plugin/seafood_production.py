@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from kp_plugin.auto_production import rub
 from kp_plugin.docgen.corporate import russian_date
 from kp_plugin.engine.catalog_units import unit_code
-from kp_plugin.engine.order_calculation import calculate_order
+from kp_plugin.engine.order_calculation import OrderBlocked, calculate_order
 from kp_plugin.engine.seafood_delivery import select_tariff
 from kp_plugin.profile.loader import load_catalog, load_prices, load_rules
 from kp_plugin.profile.seafood_xlsx import import_seafood
@@ -30,6 +30,13 @@ class SeafoodLine(BaseModel):
     quantity_tons: Decimal = Field(gt=0)
 
 
+class StockConfirmation(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    confirmed_by: str = Field(min_length=1, pattern=r"\S")
+    confirmed_on: date
+    source_ref: str = Field(min_length=1, pattern=r"\S")
+
+
 class SeafoodInput(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     profile_dir: Path
@@ -40,11 +47,11 @@ class SeafoodInput(BaseModel):
     deliver_by: date
     mixed_loading: bool = False
     remainder_pickup: bool = False
-    stock_confirmation: str = Field(min_length=1)
+    stock_confirmation: StockConfirmation
     lines: tuple[SeafoodLine, ...] = Field(min_length=1)
 
 
-def prepare_order(request, folder, *, imported=False):
+def prepare_order(request, folder):
     catalog_path, price_path, rules_path = (folder / name for name in ("catalog.csv", "price.csv", "rules.json"))
     catalog, prices, rules = load_catalog(catalog_path), load_prices(price_path), load_rules(rules_path)
     if rules.get("pricing", {}).get("currency") != "RUB" or rules.get("discounts", {}).get("rules") != []:
@@ -66,13 +73,17 @@ def prepare_order(request, folder, *, imported=False):
     data = {"catalog": [], "prices": [], "stocks": [], "cases": [], "rules_ref": "rules.json"}
     order_date = request.as_of.isoformat()
     stock_path = folder / "warehouse_stock.csv"
-    imported_stocks = {}
-    if imported:
+    confirmation = request.stock_confirmation
+    if confirmation.confirmed_on != request.as_of:
+        raise OrderBlocked("STOCK_UNKNOWN", "/stock_confirmation/confirmed_on",
+                           "Подтвердите снимок остатков на дату заказа.")
+    stocks_by_sku = {}
+    if stock_path.is_file():
         with stock_path.open(encoding="utf-8-sig", newline="") as stream:
             for stock in csv.DictReader(stream):
                 if date.fromisoformat(stock["actual_date"]) <= request.as_of:
-                    imported_stocks.setdefault(stock["product_id"], []).append(stock)
-    for sku, quantity in sums.items():
+                    stocks_by_sku.setdefault(stock["product_id"], []).append(stock)
+    for sku in sums:
         product, price = catalog[sku], prices[sku]
         unit = unit_code(product["unit"])
         price_unit = unit_code(price["unit"]) if price.get("unit_price") else "t"
@@ -93,26 +104,24 @@ def prepare_order(request, folder, *, imported=False):
                                "valid_from": date.fromisoformat(price["valid_from"]).isoformat(),
                                "valid_to": date.fromisoformat(price["valid_to"]).isoformat(),
                                "source_refs": [price["source_ref"]]})
-        if imported:
-            stocks = imported_stocks.get(sku, [])
-            if not stocks:
-                raise ValueError(f"{sku}: нет складской записи на дату расчёта или ранее")
-            for stock in stocks:
-                data["stocks"].append({"product_id": sku, "stock_id": stock["line_id"],
-                                       "on_hand_tons": stock["stock_tons"], "reserved_other_tons": "0",
-                                       "saleability": "saleable", "expires_on": None,
-                                       "checked_for_order_date": order_date,
-                                       "review_record_ref": request.stock_confirmation,
-                                       "source_refs": [stock["source_ref"], request.stock_confirmation]})
-        else:
-            # For legacy file profiles use only the operator-confirmed order volume.
-            data["stocks"].append({"product_id": sku, "stock_id": sku, "on_hand_tons": str(quantity),
-                                   "reserved_other_tons": "0", "saleability": "saleable", "expires_on": None,
-                                   "checked_for_order_date": order_date, "review_record_ref": request.stock_confirmation,
-                                   "source_refs": [request.stock_confirmation]})
+        for stock in stocks_by_sku.get(sku, []):
+            saleability = stock.get("saleability")
+            if saleability not in {"saleable", "not_saleable"}:
+                raise OrderBlocked("STOCK_UNKNOWN", "/data/stocks/saleability", f"{sku}: подтвердите пригодность товара.")
+            if not all(stock.get(field) for field in ("on_hand_tons", "reserved_other_tons", "source_ref")):
+                raise OrderBlocked("STOCK_UNKNOWN", "/data/stocks", f"{sku}: укажите остаток, резервы и источник.")
+            data["stocks"].append({"product_id": sku, "stock_id": stock["line_id"],
+                                   "on_hand_tons": stock["on_hand_tons"],
+                                   "reserved_other_tons": stock["reserved_other_tons"],
+                                   "saleability": saleability, "expires_on": stock.get("expires_on") or None,
+                                   "snapshot_date": stock["actual_date"], "checked_for_order_date": order_date,
+                                   "review_record_ref": confirmation.source_ref,
+                                   "source_refs": [stock["source_ref"], confirmation.source_ref]})
+    data["stock_max_age_days"] = rules.get("stock_max_age_days")
+    data["profile_rules"] = rules
     result = calculate_order(data, {"lines": lines, "order_date": order_date}, file_policy=policy)
     sources = [catalog_path, price_path, rules_path]
-    if imported:
+    if stock_path.is_file():
         sources.append(stock_path)
     result["profile_hashes"] = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in sources}
     return result
@@ -147,7 +156,7 @@ def render_offer(summary, target):
     payable = summary["payable_total"]
     document = DocxTemplate(Path(__file__).with_name("templates") / "seafood_offer.docx")
     document.render({
-        "company": seller.get("company", ""), "contacts": contacts, "signing": signing,
+        "company": seller.get("company") or "Реквизиты не заполнены", "contacts": contacts, "signing": signing,
         "buyer": summary["buyer"], "buyer_details": summary["buyer_details"],
         "date": russian_date(summary["as_of"]), "lines": lines, "weight": summary["total_quantity_tons"],
         "goods": f"Товарный итог — {display_rub(summary['goods_total'])}",
@@ -161,7 +170,7 @@ def render_offer(summary, target):
 
 
 def run_seafood(request, output_dir, base_dir):
-    if request.deliver_by < request.as_of or not request.stock_confirmation.strip():
+    if request.deliver_by < request.as_of:
         raise ValueError("Проверьте срок доставки и подтверждение наличия")
     folder = (base_dir / request.profile_dir).resolve()
     book = folder / "profile.xlsx"
@@ -178,7 +187,7 @@ def run_seafood(request, output_dir, base_dir):
             workbook = book.read_bytes()
             snapshot = staging / "profile"
             import_seafood(workbook, snapshot)
-            calculation = prepare_order(request, snapshot, imported=True)
+            calculation = prepare_order(request, snapshot)
             seller = seller_from_workbook(workbook)
             source = {"profile_snapshot": str(target / "profile"),
                       "workbook_sha256": hashlib.sha256(workbook).hexdigest()}

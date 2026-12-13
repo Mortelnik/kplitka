@@ -228,7 +228,7 @@ def evaluate_gate(result: P2AdapterResult, current: P2Invocation | None, assessm
         else:
             warnings.append(f"case_omitted:{match.case_id}:{match.reasons}")
     warnings.extend(result.diagnostics)
-    warnings.extend(str(p) for p in assessment.problems)
+    warnings.extend(problem.response.explanation for problem in assessment.problems)
     warnings.extend(assessment.calculation_issues)
     warnings.extend(str(p) for p in assessment.selection.positions)
     blockers = tuple(dict.fromkeys(blockers))

@@ -23,7 +23,7 @@ from xml.etree import ElementTree as ET
 from zipfile import BadZipFile
 
 from docx import Document
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from kp_plugin.docgen.gate import draft_budget_overrun, generate_readable_internal_draft
 from kp_plugin.docgen.seller import apply_seller
@@ -78,7 +78,24 @@ def _json_default(value):
     raise TypeError(f"Unsupported JSON value: {type(value).__name__}")
 
 
-def run_production(request: ProductionInput, output_dir: Path, *, base_dir: Path) -> dict:
+def summarize_questions(flow):
+    questions = []
+    for question in flow.remaining_questions:
+        prefix = f"/needs/positions/{question.position}" if question.position is not None else "/needs"
+        questions.append({**asdict(question), "field_path": f"{prefix}/{question.field_name}",
+                          "question_ru": question.question, "reason": "missing_data", "blocking": True})
+    for problem in flow.assessment.problems:
+        prefix = (f"/needs/positions/{problem.request_position}"
+                  if problem.request_position is not None else "/needs")
+        missing_fields = [item.field_path for item in problem.request.missing_data]
+        for index, question in enumerate(problem.response.questions):
+            field_path = missing_fields[index] if index < len(missing_fields) else prefix
+            questions.append({"field_path": field_path, "question_ru": question,
+                              "reason": problem.response.reason.value, "blocking": True})
+    return [{"id": f"question-{index}", **question} for index, question in enumerate(questions, 1)]
+
+
+def run_production(request: ProductionInput, output_dir: Path, *, base_dir: Path, structured_questions: bool = False) -> dict:
     """Run the full flow, retaining profile validation failures as diagnostics.
 
     Paths in the request resolve against its JSON file, never the process cwd.
@@ -168,7 +185,8 @@ def run_production(request: ProductionInput, output_dir: Path, *, base_dir: Path
             },
             "calculation": flow.calculation.raw_output,
             "calculation_diagnostics": list(flow.calculation.diagnostics),
-            "remaining_questions": [asdict(q) for q in flow.remaining_questions],
+            "remaining_questions": (summarize_questions(flow) if structured_questions
+                                    else [asdict(q) for q in flow.remaining_questions]),
             "p2_implementation": settings.p2_implementation,
             "extraction_mode": "manual_structured_input",
             "diagnostics": {
@@ -210,11 +228,41 @@ def run_production(request: ProductionInput, output_dir: Path, *, base_dir: Path
             shutil.rmtree(unpublished)
 
 
+def run_company_profile(profile_dir: Path, source: str, output_dir: Path):
+    """Route supported request formats using the caller-selected profile directory."""
+    if not profile_dir.is_dir():
+        raise ValueError("Укажите папку профиля в --profile.")
+    payload = json.loads(source)
+    if not isinstance(payload, dict):
+        raise TypeError("Запрос должен быть объектом JSON.")
+    profile_dir = profile_dir.resolve()
+    payload.pop("profile_dir", None)
+    payload.pop("profile_xlsx", None)
+    if "needs" in payload:
+        payload["profile_dir"] = str(profile_dir)
+        request = ProductionInput.model_validate_json(json.dumps(payload))
+        return run_production(request, output_dir, base_dir=profile_dir, structured_questions=True)
+    if "deliver_by" in payload or "stock_confirmation" in payload:
+        from kp_plugin.seafood_production import SeafoodInput, run_seafood
+
+        payload["profile_dir"] = str(profile_dir)
+        return run_seafood(SeafoodInput.model_validate_json(json.dumps(payload)), output_dir, profile_dir)
+
+    from kp_plugin.auto_production import AutoInput, run_auto
+
+    workbook = profile_dir / "profile.xlsx"
+    if not workbook.is_file():
+        raise ValueError("Для этого формата запроса требуется profile.xlsx.")
+    payload["profile_xlsx"] = str(workbook)
+    return run_auto(AutoInput.model_validate_json(json.dumps(payload)), output_dir, profile_dir)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--profile", type=Path, help="Папка профиля компании")
     mode.add_argument("--protocol-v2", action="store_true", help="Run a prepared order bundle")
     mode.add_argument("--auto-xlsx", action="store_true", help="Calculate an order from an automotive pilot workbook")
     mode.add_argument("--seafood-order", action="store_true", help="Calculate a seafood order from a company profile")
@@ -222,7 +270,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         source = args.input.read_text(encoding="utf-8-sig")
         base = args.input.resolve().parent
-        if args.protocol_v2:
+        if args.profile is not None:
+            result = run_company_profile(args.profile, source, args.output_dir)
+        elif args.protocol_v2:
             from kp_plugin.order_production import run_order_bundle
 
             result = run_order_bundle(json.loads(source), args.output_dir, base)
@@ -240,7 +290,12 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError, TypeError, ArithmeticError, KeyError, AttributeError, IndexError, csv.Error, BadZipFile, ET.ParseError) as error:
         message = (f"Missing required input field: {error.args[0]}"
                    if isinstance(error, KeyError) else str(error))
+        if args.profile is not None and isinstance(error, ValidationError):
+            fields = ["/".join(map(str, item["loc"])) for item in error.errors()]
+            message = "Проверьте поля запроса: " + ", ".join(field or "JSON" for field in fields)
         result = {"ok": False, "error_type": type(error).__name__, "error": message}
+        if (args.profile is not None or args.seafood_order) and hasattr(error, "code") and hasattr(error, "path"):
+            result.update(code=error.code, field_path=error.path)
         code = 2
     else:
         code = 0

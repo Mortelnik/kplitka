@@ -67,7 +67,8 @@ def run_flow(raw_text: str, *, extractor: NeedsExtractor, profile: P4Catalog, se
              task_sources: tuple[ConfirmedSource, ...] = (), attestation: CommercialAttestation | None = None,
              attest: Callable[[P2AdapterResult], CommercialAttestation] | None = None,
              as_of: date | None = None, test_only: bool = False,
-             demo_details: DemoCompanyDetails | None = None) -> FlowResult:
+             demo_details: DemoCompanyDetails | None = None,
+             render_internal: Callable[[GateDecision, Path], Path] | None = None) -> FlowResult:
     """Compose existing contracts. `attest` is an external trusted boundary, never a default.
 
     Published P2 must be injected explicitly. The orchestrator never imports a test fixture.
@@ -119,13 +120,15 @@ def run_flow(raw_text: str, *, extractor: NeedsExtractor, profile: P4Catalog, se
         path = generate_commercial_document(calculation, current, assessment, path,
                                             attestation=attestation, as_of=as_of, test_only=test_only,
                                             demo_details=demo_details)
+    elif render_internal is not None:
+        path = render_internal(decision, path)
     else:
         path = generate_internal_draft(decision, path)
     document = Document(path)
     if test_only and decision.status == GateStatus.INTERNAL_DRAFT:
         document.paragraphs[0].insert_paragraph_before(
             "ТЕСТОВЫЙ ОБРАЗЕЦ — НЕ ДЛЯ КОММЕРЧЕСКОГО ИСПОЛЬЗОВАНИЯ (TEST ONLY)")
-    if decision.status == GateStatus.INTERNAL_DRAFT:
+    if decision.status == GateStatus.INTERNAL_DRAFT and render_internal is None:
         document.add_heading("Уточнения и история ответов", 1)
         for value in (raw_text, initial, updates, remaining, extracted):
             document.add_paragraph(str(value))

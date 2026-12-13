@@ -286,7 +286,7 @@ def generate_internal_draft(decision: GateDecision, output_path: str | Path) -> 
 
 
 def generate_priced_internal_draft(decision: GateDecision, output_path: str | Path, *,
-                                  as_of: date) -> Path:
+                                  as_of: date, delivery_terms: tuple[str, ...] | None = None) -> Path:
     """Compact TEST ONLY review, never commercial approval or a substitute for diagnostics.
 
     No company identity, contacts or delivery promises are inferred. The caller keeps
@@ -306,9 +306,40 @@ def generate_priced_internal_draft(decision: GateDecision, output_path: str | Pa
         unit_price=Decimal(invocation.prices[invocation.product_id]["unit_price_rub_per_t"]),
         internal_draft=True,
         subtitle="Расчётный макет. Товар и цены тестовые; коммерческая достоверность не подтверждена.",
-        delivery_terms=tuple(f"{field}: Уточняется при согласовании заказа"
-                             for field in ("Способ поставки", "Срок поставки", "Оплата")),
-        contacts=("Контактные данные не предоставлены.",),
+        delivery_terms=delivery_terms if delivery_terms is not None else tuple(
+            f"{field}: Уточняется при согласовании заказа"
+            for field in ("Способ поставки", "Срок поставки", "Оплата")
+        ),
+        contacts=("Контактные данные не предоставлены.",) if delivery_terms is None else (),
         notes=("Стоимость приведена только для проверки оформления, не является коммерческим предложением.",),
     )
     return build_offer_document(offer, output_path)
+
+
+def generate_readable_internal_draft(decision: GateDecision, output_path: Path, *,
+                                     as_of: date) -> Path:
+    """Render the operator's draft while production retains diagnostics in JSON."""
+    result = decision.calculation
+    if result.successful_calculation and result.invocation is not None:
+        settings = result.invocation.settings
+        delivery = "Стоимость доставки требует согласования."
+        if settings.delivery_cost is not None:
+            amount = f"{settings.delivery_cost:,.2f}".replace(",", " ").replace(".", ",")
+            currency = "₽" if settings.currency == "RUB" else settings.currency
+            delivery = (
+                f"Стоимость доставки по входным данным — {amount} {currency}. "
+                "Тариф требует подтверждения."
+            )
+        return generate_priced_internal_draft(
+            decision, output_path, as_of=as_of,
+            delivery_terms=(delivery, "Товарный итог указан без доставки."),
+        )
+
+    document = Document()
+    apply_corporate_style(document)
+    document.add_heading("ВНУТРЕННИЙ ЧЕРНОВИК — НЕ ДЛЯ КЛИЕНТА", 0)
+    document.add_paragraph("INTERNAL_DRAFT")
+    document.add_heading("Стоимость пока не рассчитана", 1)
+    document.add_paragraph("Уточнения и причины остановки указаны в JSON-сводке.")
+    document.save(output_path)
+    return output_path

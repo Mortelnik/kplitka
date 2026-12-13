@@ -17,11 +17,13 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass
 from datetime import date
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 
 from docx import Document
 from pydantic import BaseModel, ConfigDict, Field
 
+from kp_plugin.docgen.gate import generate_readable_internal_draft
 from kp_plugin.engine.calculation import calculate_offer
 from kp_plugin.llm.needs import NeedsExtractor
 from kp_plugin.llm.p2_adapter import P2Settings
@@ -115,6 +117,7 @@ def run_production(request: ProductionInput, output_dir: Path, *, base_dir: Path
             calculate_offer=calculate_offer, output_path=staging / "offer.docx",
             answers=tuple(Answer(a.field_name, a.position, a.value) for a in request.answers),
             confirmed_sources=settings.input_sources, as_of=request.as_of,
+            render_internal=partial(generate_readable_internal_draft, as_of=request.as_of),
         )
         summary_path = flow.document.with_suffix(".json")
         summary = {
@@ -131,11 +134,24 @@ def run_production(request: ProductionInput, output_dir: Path, *, base_dir: Path
             "successful_calculation": flow.calculation.successful_calculation,
             "trusted_inputs": flow.calculation.trusted_inputs,
             "complete_delivery_cost": flow.calculation.complete_delivery_cost,
+            "delivery": {
+                "input_amount": settings.delivery_cost,
+                "currency": settings.currency,
+                "included_in_goods_total": False,
+            },
             "calculation": flow.calculation.raw_output,
             "calculation_diagnostics": list(flow.calculation.diagnostics),
             "remaining_questions": [asdict(q) for q in flow.remaining_questions],
             "p2_implementation": settings.p2_implementation,
             "extraction_mode": "manual_structured_input",
+            "diagnostics": {
+                "raw_request": flow.raw_text,
+                "initial_questions": [asdict(question) for question in flow.initial_questions],
+                "clarification_updates": [str(update) for update in flow.updates],
+                "extracted_needs": str(flow.extracted),
+                "selection_assessment": str(flow.assessment),
+                "calculation_trace": str(flow.calculation),
+            },
         }
         # No attestation is supplied: successful publication is not gate approval.
         with summary_path.open("x", encoding="utf-8") as stream:

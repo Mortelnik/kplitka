@@ -1,5 +1,6 @@
 """Run an internal seafood order directly from company profile files."""
 
+import csv
 import hashlib
 import json
 from collections import Counter
@@ -19,7 +20,8 @@ from kp_plugin.engine.catalog_units import unit_code
 from kp_plugin.engine.order_calculation import calculate_order
 from kp_plugin.engine.seafood_delivery import select_tariff
 from kp_plugin.profile.loader import load_catalog, load_prices, load_rules
-from kp_plugin.profile.seller import read_seller
+from kp_plugin.profile.seafood_xlsx import import_seafood
+from kp_plugin.profile.seller import seller_from_workbook
 
 
 class SeafoodLine(BaseModel):
@@ -42,7 +44,7 @@ class SeafoodInput(BaseModel):
     lines: tuple[SeafoodLine, ...] = Field(min_length=1)
 
 
-def prepare_order(request, folder):
+def prepare_order(request, folder, *, imported=False):
     catalog_path, price_path, rules_path = (folder / name for name in ("catalog.csv", "price.csv", "rules.json"))
     catalog, prices, rules = load_catalog(catalog_path), load_prices(price_path), load_rules(rules_path)
     if rules.get("pricing", {}).get("currency") != "RUB" or rules.get("discounts", {}).get("rules") != []:
@@ -63,6 +65,13 @@ def prepare_order(request, folder):
                       "quantity_tons": format(line.quantity_tons, "f")})
     data = {"catalog": [], "prices": [], "stocks": [], "cases": [], "rules_ref": "rules.json"}
     order_date = request.as_of.isoformat()
+    stock_path = folder / "warehouse_stock.csv"
+    imported_stocks = {}
+    if imported:
+        with stock_path.open(encoding="utf-8-sig", newline="") as stream:
+            for stock in csv.DictReader(stream):
+                if date.fromisoformat(stock["actual_date"]) <= request.as_of:
+                    imported_stocks.setdefault(stock["product_id"], []).append(stock)
     for sku, quantity in sums.items():
         product, price = catalog[sku], prices[sku]
         unit = unit_code(product["unit"])
@@ -84,14 +93,28 @@ def prepare_order(request, folder):
                                "valid_from": date.fromisoformat(price["valid_from"]).isoformat(),
                                "valid_to": date.fromisoformat(price["valid_to"]).isoformat(),
                                "source_refs": [price["source_ref"]]})
-        # The operator confirms the ordered volume, never the entire warehouse balance.
-        data["stocks"].append({"product_id": sku, "stock_id": sku, "on_hand_tons": str(quantity),
-                               "reserved_other_tons": "0", "saleability": "saleable", "expires_on": None,
-                               "checked_for_order_date": order_date, "review_record_ref": request.stock_confirmation,
-                               "source_refs": [request.stock_confirmation]})
+        if imported:
+            stocks = imported_stocks.get(sku, [])
+            if not stocks:
+                raise ValueError(f"{sku}: нет складской записи на дату расчёта или ранее")
+            for stock in stocks:
+                data["stocks"].append({"product_id": sku, "stock_id": stock["line_id"],
+                                       "on_hand_tons": stock["stock_tons"], "reserved_other_tons": "0",
+                                       "saleability": "saleable", "expires_on": None,
+                                       "checked_for_order_date": order_date,
+                                       "review_record_ref": request.stock_confirmation,
+                                       "source_refs": [stock["source_ref"], request.stock_confirmation]})
+        else:
+            # For legacy file profiles use only the operator-confirmed order volume.
+            data["stocks"].append({"product_id": sku, "stock_id": sku, "on_hand_tons": str(quantity),
+                                   "reserved_other_tons": "0", "saleability": "saleable", "expires_on": None,
+                                   "checked_for_order_date": order_date, "review_record_ref": request.stock_confirmation,
+                                   "source_refs": [request.stock_confirmation]})
     result = calculate_order(data, {"lines": lines, "order_date": order_date}, file_policy=policy)
-    result["profile_hashes"] = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
-                                 for p in (catalog_path, price_path, rules_path)}
+    sources = [catalog_path, price_path, rules_path]
+    if imported:
+        sources.append(stock_path)
+    result["profile_hashes"] = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in sources}
     return result
 
 
@@ -141,19 +164,31 @@ def run_seafood(request, output_dir, base_dir):
     if request.deliver_by < request.as_of or not request.stock_confirmation.strip():
         raise ValueError("Проверьте срок доставки и подтверждение наличия")
     folder = (base_dir / request.profile_dir).resolve()
-    calculation = prepare_order(request, folder)
     book = folder / "profile.xlsx"
-    seller = read_seller(book) if book.is_file() else {}
     output_dir = output_dir.resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
     target = output_dir / f"run-{uuid4().hex}"
-    summary = {"ok": True, **calculation, "gate_status": "INTERNAL_DRAFT", "client_offer": False,
-               "buyer": request.buyer, "buyer_details": list(request.buyer_details), "seller": seller,
-               "destination": request.destination, "deliver_by": request.deliver_by.isoformat(),
-               "document_path": str(target / "offer.docx"), "summary_path": str(target / "offer.json")}
     with TemporaryDirectory(prefix=".seafood-", dir=output_dir) as temporary:
         staging = Path(temporary) / "bundle"
         staging.mkdir()
+        source = {}
+        if book.is_file():
+            if book.stat().st_size > 16 * 1024 * 1024:
+                raise ValueError("Размер профиля XLSX превышает 16 МБ")
+            workbook = book.read_bytes()
+            snapshot = staging / "profile"
+            import_seafood(workbook, snapshot)
+            calculation = prepare_order(request, snapshot, imported=True)
+            seller = seller_from_workbook(workbook)
+            source = {"profile_snapshot": str(target / "profile"),
+                      "workbook_sha256": hashlib.sha256(workbook).hexdigest()}
+        else:
+            calculation = prepare_order(request, folder)
+            seller = {}
+        summary = {"ok": True, **calculation, **source, "gate_status": "INTERNAL_DRAFT", "client_offer": False,
+                   "buyer": request.buyer, "buyer_details": list(request.buyer_details), "seller": seller,
+                   "destination": request.destination, "deliver_by": request.deliver_by.isoformat(),
+                   "document_path": str(target / "offer.docx"), "summary_path": str(target / "offer.json")}
         word = staging / "offer.docx"
         report = staging / "offer.json"
         render_offer(summary, word)

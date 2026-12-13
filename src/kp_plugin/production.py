@@ -19,6 +19,8 @@ from datetime import date
 from decimal import Decimal
 from functools import partial
 from pathlib import Path
+from xml.etree import ElementTree as ET
+from zipfile import BadZipFile
 
 from docx import Document
 from pydantic import BaseModel, ConfigDict, Field
@@ -188,7 +190,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
-    parser.add_argument("--protocol-v2", action="store_true", help="Run a prepared order bundle")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--protocol-v2", action="store_true", help="Run a prepared order bundle")
+    mode.add_argument("--auto-xlsx", action="store_true", help="Calculate an order from an automotive pilot workbook")
     args = parser.parse_args(argv)
     try:
         source = args.input.read_text(encoding="utf-8-sig")
@@ -197,10 +201,14 @@ def main(argv: list[str] | None = None) -> int:
             from kp_plugin.order_production import run_order_bundle
 
             result = run_order_bundle(json.loads(source), args.output_dir, base)
+        elif args.auto_xlsx:
+            from kp_plugin.auto_production import AutoInput, run_auto
+
+            result = run_auto(AutoInput.model_validate_json(source), args.output_dir, base)
         else:
             request = ProductionInput.model_validate_json(source)
             result = run_production(request, args.output_dir, base_dir=base)
-    except (OSError, ValueError, TypeError, ArithmeticError, KeyError, AttributeError, csv.Error) as error:
+    except (OSError, ValueError, TypeError, ArithmeticError, KeyError, AttributeError, IndexError, csv.Error, BadZipFile, ET.ParseError) as error:
         message = (f"Missing required input field: {error.args[0]}"
                    if isinstance(error, KeyError) else str(error))
         result = {"ok": False, "error_type": type(error).__name__, "error": message}

@@ -11,11 +11,11 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from docx import Document
+from docxtpl import DocxTemplate
 from pydantic import BaseModel, ConfigDict, Field
 
 from kp_plugin.auto_production import rub
-from kp_plugin.docgen.corporate import apply_corporate_style
-from kp_plugin.docgen.seller import apply_seller
+from kp_plugin.docgen.corporate import russian_date
 from kp_plugin.engine.catalog_units import unit_code
 from kp_plugin.engine.order_calculation import calculate_order
 from kp_plugin.engine.seafood_delivery import select_tariff
@@ -123,41 +123,41 @@ def display_rub(value):
 
 
 def render_offer(summary, target):
-    document = Document()
-    apply_corporate_style(document)
-    document.add_heading("Проект коммерческого предложения", 0)
-    document.add_paragraph("INTERNAL_DRAFT. На проверку сотруднику.")
-    document.add_paragraph(f"Покупатель — {summary['buyer']}")
-    for value in summary["buyer_details"]:
-        document.add_paragraph(value)
-    document.add_paragraph(f"Доставка — {summary['destination']}")
-    document.add_paragraph(f"Запрошенный срок — {summary['deliver_by']}")
-    table = document.add_table(rows=1, cols=4)
-    table.style = "Table Grid"
-    for cell, label in zip(table.rows[0].cells, ("Товар", "Объём, т", "Цена", "Сумма"), strict=True):
-        cell.text = label
+    seller = summary["seller"]
+    contacts = "   ·   ".join(seller[key] for key in ("phone", "email") if seller.get(key))
+    signing = ", ".join(seller[key] for key in ("title", "signer") if seller.get(key)) if seller.get("signer") else ""
+    lines = []
     for line in summary["lines"]:
         price_unit = {"kg": "кг", "t": "т"}[line["unit"]]
-        values = (line["product_name"], line["quantity_tons"],
-                  f"{display_rub(line['unit_price'])}/{price_unit}", display_rub(line["gross_after_discount"]))
-        for cell, value in zip(table.add_row().cells, values, strict=True):
-            cell.text = value
-    document.add_paragraph(f"Общий вес — {summary['total_quantity_tons']} т")
-    document.add_paragraph(f"Товарный итог — {display_rub(summary['goods_total'])}")
+        lines.append({
+            "name": line["product_name"], "quantity": line["quantity_tons"],
+            "price": f"{display_rub(line['unit_price'])}/{price_unit}",
+            "vat": display_rub(line["included_vat"]),
+            "amount": display_rub(line["gross_after_discount"]),
+        })
     delivery = summary["delivery"]
+    shipping = "Доставка — стоимость требует уточнения."
     if delivery["amount"] is not None:
         tariff = delivery["tariff"]
         factor = f"{delivery['billing_units']} контейнера" if tariff["basis"] == "per_full_container" else "1 заявка"
-        document.add_paragraph(f"Доставка — {factor} × {display_rub(tariff['amount'])} = {display_rub(delivery['amount'])}")
-    if delivery["reason"]:
-        document.add_paragraph(delivery["reason"])
+        shipping = f"Доставка — {factor} × {display_rub(tariff['amount'])} = {display_rub(delivery['amount'])}"
+    notes = [delivery["reason"]] if delivery["reason"] else []
     if summary["pickup_tons"] and Decimal(summary["pickup_tons"]) > 0:
-        document.add_paragraph(f"Самовывоз согласован на остаток {summary['pickup_tons']} т.")
+        notes.append(f"Самовывоз согласован на остаток {summary['pickup_tons']} т.")
     payable = summary["payable_total"]
-    document.add_paragraph(f"Итог с доставкой — {display_rub(payable)}" if payable is not None
-                           else "Окончательная сумма к оплате требует уточнения.")
+    document = DocxTemplate(Path(__file__).with_name("templates") / "seafood_offer.docx")
+    document.render({
+        "company": seller.get("company", ""), "contacts": contacts, "signing": signing,
+        "buyer": summary["buyer"], "buyer_details": summary["buyer_details"],
+        "date": russian_date(summary["as_of"]), "lines": lines, "weight": summary["total_quantity_tons"],
+        "goods": f"Товарный итог — {display_rub(summary['goods_total'])}",
+        "goods_vat": f"В том числе НДС по товарам — {display_rub(summary['goods_vat'])}",
+        "delivery": shipping, "notes": notes,
+        "payable": f"Итог с доставкой — {display_rub(payable)}" if payable is not None
+                   else "Окончательная сумма к оплате требует уточнения.",
+        "destination": summary["destination"], "deliver_by": russian_date(summary["deliver_by"]),
+    }, autoescape=True)
     document.save(target)
-    apply_seller(target, summary["seller"])
 
 
 def run_seafood(request, output_dir, base_dir):
@@ -188,6 +188,7 @@ def run_seafood(request, output_dir, base_dir):
         summary = {"ok": True, **calculation, **source, "gate_status": "INTERNAL_DRAFT", "client_offer": False,
                    "buyer": request.buyer, "buyer_details": list(request.buyer_details), "seller": seller,
                    "destination": request.destination, "deliver_by": request.deliver_by.isoformat(),
+                   "as_of": request.as_of.isoformat(),
                    "document_path": str(target / "offer.docx"), "summary_path": str(target / "offer.json")}
         word = staging / "offer.docx"
         report = staging / "offer.json"

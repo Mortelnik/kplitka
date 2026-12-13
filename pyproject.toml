@@ -20,4 +20,4 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-kp_plugin = ["schemas/*.json"]
+kp_plugin = ["schemas/*.json", "templates/*.docx"]

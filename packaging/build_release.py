@@ -66,6 +66,9 @@ def build_release(ref: str, version: str | None, output: Path) -> Path:
             "release.json": (json.dumps({"source_commit": commit, "plugin_version": version,
                                         "runtime_wheel": wheel.name}, indent=2) + "\n").encode("utf-8"),
         }
+        template = staging / "src/kp_plugin/templates/seafood_offer.docx"
+        if template.is_file():
+            entries["templates/seafood_offer.docx"] = template.read_bytes()
         entries.update({name: (staging / name).read_bytes() for name in PLUGIN_FILES})
         entries["plugins/fish-kp/plugin.json"] = (json.dumps(
             manifest, ensure_ascii=False, indent=2,

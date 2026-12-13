@@ -1,9 +1,18 @@
 """Р2.4: расчёт — Decimal, скидки, НДС (F3), явные точки округления (F6)."""
 import math
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
+
+from kp_plugin.engine.catalog_units import (
+    decimal_value,
+    money,
+    piece_discount,
+    pricing_quantity,
+    profile_delivery,
+    unit_code,
+)
 
 
-def calculate_offer(product_id, quantity_tons, catalog, prices, rules, client_tenure_years=0, requested_discount=0):
+def calculate_offer(product_id, quantity_tons, catalog, prices, rules, client_tenure_years=0, requested_discount=0, *, quantity_unit=None, destination=None, order_date=None):
     product = catalog.get(product_id)
     price_info = prices.get(product_id)
 
@@ -12,12 +21,27 @@ def calculate_offer(product_id, quantity_tons, catalog, prices, rules, client_te
     if not price_info:
         return "Ошибка: Для продукта нет цены в прайсе"
 
-    quantity = Decimal(str(quantity_tons))
-    price_per_ton = Decimal(price_info['unit_price_rub_per_t'])
-    tax_rate = Decimal(price_info.get('tax_rate', '0'))
+    try:
+        catalog_unit = unit_code(product.get("unit", "т"))
+        source_unit = quantity_unit if quantity_unit is not None else "t"
+        quantity = pricing_quantity(quantity_tons, source_unit, catalog_unit)
+        if "unit_price" in price_info:
+            if unit_code(price_info.get("unit")) != catalog_unit:
+                raise ValueError("Единица цены не совпадает с единицей каталога")
+            unit_price = decimal_value(price_info["unit_price"], "цена")
+        elif catalog_unit == "t":
+            unit_price = decimal_value(price_info["unit_price_rub_per_t"], "цена за тонну")
+        else:
+            raise ValueError("Для этой единицы нужна цена unit_price с явной единицей unit")
+    except (ValueError, TypeError, KeyError) as error:
+        return f"Ошибка: {error}"
+    try:
+        tax_rate = decimal_value(price_info["tax_rate"] if catalog_unit == "pcs" else price_info.get("tax_rate", "0"), "НДС")
+    except (ValueError, TypeError, KeyError) as error:
+        return f"Ошибка: {error}"
 
     # --- F3: проверка tax_included ---
-    tax_included_raw = str(price_info.get('tax_included', 'нет')).strip().lower()
+    tax_included_raw = str(price_info.get('tax_included', None if catalog_unit == 'pcs' else 'нет')).strip().lower()
     if tax_included_raw in ('да', 'true', '1', 'yes'):
         tax_included = True
     elif tax_included_raw in ('нет', 'false', '0', 'no', ''):
@@ -25,11 +49,33 @@ def calculate_offer(product_id, quantity_tons, catalog, prices, rules, client_te
     else:
         return f"Ошибка: Неизвестное значение tax_included='{tax_included_raw}'"
 
+    if catalog_unit == "pcs":
+        try:
+            discount_rate, discount_source = piece_discount(rules, requested_discount)
+            base = money(quantity * unit_price)
+            discount = money(base * discount_rate)
+            after_discount = base - discount
+            vat_basis = 1 + tax_rate if tax_included else 1
+            tax = money(after_discount * tax_rate / vat_basis)
+            total = after_discount if tax_included else after_discount + tax
+            delivery = profile_delivery(
+                rules.get("delivery_tariffs", []), destination, order_date, quantity,
+            )
+        except (ValueError, KeyError, TypeError) as error:
+            return f"Ошибка: {error}"
+        return {
+            "product": product["name"], "product_source": product["source_ref"],
+            "price_source": price_info["source_ref"], "quantity": quantity, "unit": catalog_unit,
+            "unit_price": unit_price, "base_amount": base, "discount_amount": discount,
+            "discount_source": discount_source, "tax": tax, "total": total, "delivery": delivery,
+        }
+
+    quantity_mass = pricing_quantity(quantity, catalog_unit, "t")
     capacity = Decimal(product['container_capacity_tons'])
 
-    containers = math.floor(quantity / capacity)
-    pickup_tons = quantity - (containers * capacity)
-    base_amount = price_per_ton * quantity
+    containers = math.floor(quantity_mass / capacity)
+    pickup_tons = quantity_mass - (containers * capacity)
+    base_amount = unit_price * quantity
 
     applicable_discounts = []
 
@@ -63,12 +109,9 @@ def calculate_offer(product_id, quantity_tons, catalog, prices, rules, client_te
     if req_disc_decimal > discount_percent:
         return f"Ошибка: Запрошенная скидка {requested_discount}% превышает допустимый лимит ({discount_percent * 100}%)"
 
-    def round_money(value):
-        return value.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
-
     # M2: each following component uses the preceding rounded money values.
-    r_base = round_money(base_amount)
-    r_discount = round_money(r_base * discount_percent)
+    r_base = money(base_amount)
+    r_discount = money(r_base * discount_percent)
     amount_after_discount = r_base - r_discount
 
     # --- F3: Логика НДС ---
@@ -79,7 +122,7 @@ def calculate_offer(product_id, quantity_tons, catalog, prices, rules, client_te
         # Налог начисляется сверху
         tax_amount = amount_after_discount * tax_rate
 
-    r_tax = round_money(tax_amount)
+    r_tax = money(tax_amount)
 
     if tax_included:
         r_total = amount_after_discount
@@ -87,6 +130,7 @@ def calculate_offer(product_id, quantity_tons, catalog, prices, rules, client_te
         r_total = amount_after_discount + r_tax
 
     return {
+        **({"quantity": quantity, "unit": catalog_unit, "unit_price": unit_price} if catalog_unit == "kg" else {}),
         "product": product['name'],
         "product_source": product['source_ref'],
         "price_source": price_info['source_ref'],

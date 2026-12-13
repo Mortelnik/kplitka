@@ -2,9 +2,11 @@
 
 from collections import Counter
 from datetime import date, timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
+
+from kp_plugin.engine.catalog_units import money, pricing_quantity
 
 
 class OrderBlocked(ValueError):
@@ -12,10 +14,6 @@ class OrderBlocked(ValueError):
         super().__init__(message)
         self.code = code
         self.path = path
-
-
-def money(value):
-    return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 def unique_rows(rows, field, path):
@@ -37,6 +35,8 @@ def resolve_price(prices, product, order_date):
         code = "PRICE_CONFLICT" if len(terms) > 1 else "POLICY_UNRESOLVED"
         raise OrderBlocked(code, "/data/prices", "Несколько действующих цен на SKU.")
     price = active[0]
+    if price["unit"] != product["unit"]:
+        raise OrderBlocked("PRICE_CONFLICT", "/data/prices", "Единица цены отличается от единицы каталога.")
     expected_rate = {"seafood": "22", "other_goods": "10"}[product["category"]]
     if price["vat_rate_percent"] != expected_rate or Decimal(price["unit_price"]) <= 0:
         raise OrderBlocked("PRICE_CONFLICT", "/data/prices", "Цена или ставка НДС не соответствует контракту.")
@@ -88,14 +88,15 @@ def calculate_line(line, product, price, rates, rule_sources, stock_sources):
         for rule, rate in rates.items()
     ]
     rate_sum = sum(rates.values())
-    base = money(Decimal(line["quantity_tons"]) * Decimal(price["unit_price"]))
+    quantity = pricing_quantity(line["quantity_tons"], "t", price["unit"])
+    base = money(quantity * Decimal(price["unit_price"]))
     discount = money(base * rate_sum / 100)
     gross = base - discount
     vat_rate = Decimal(price["vat_rate_percent"])
     vat = money(gross * vat_rate / (100 + vat_rate))
     return {
         **line, "product_name": product["name"], "season": product["season"], "price_id": price["price_id"],
-        "unit": "t", "unit_price": price["unit_price"], "vat_basis": price["vat_basis"],
+        "unit": price["unit"], "unit_price": price["unit_price"], "vat_basis": price["vat_basis"],
         "vat_rate_percent": price["vat_rate_percent"], "gross_before_discount": str(base),
         "discounts": discounts, "discount_rate_percent": str(rate_sum), "discount_amount": str(discount),
         "gross_after_discount": str(gross), "included_vat": str(vat), "net_after_discount": str(gross - vat),

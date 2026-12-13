@@ -259,8 +259,10 @@ def _render_document(document_data: dict[str, Any], template_path: Path, target:
         - (Inches(1) if right_margin is None else right_margin)
     )
     widths = (30, 11, 13, 23, 23)
+    mixed_price_units = any(line["unit"] == "kg" for line in body["lines"])
+    price_heading = "Цена за единицу" if mixed_price_units else "Цена за тонну"
     groups = (
-        (("Товар", "Сезон", "Количество, т", "Цена за тонну", "До скидки"),
+        (("Товар", "Сезон", "Количество, т", price_heading, "До скидки"),
          ("product_name", "season", "quantity_tons", "unit_price", "gross_before_discount")),
         (("Товар", "Скидка", "После скидки", "Включённый НДС", "Без НДС"),
          ("product_name", "discount_amount", "gross_after_discount", "included_vat", "net_after_discount")),
@@ -285,6 +287,8 @@ def _render_document(document_data: dict[str, Any], template_path: Path, target:
             for index, (cell, field) in enumerate(zip(table.add_row().cells, fields, strict=True)):
                 cell.width = available_width * group_widths[index] // 100
                 cell.text = str(line[field])
+                if field == "unit_price" and mixed_price_units:
+                    cell.text += " ₽/кг" if line["unit"] == "kg" else " ₽/т"
                 for run in cell.paragraphs[0].runs:
                     run.font.size = Pt(9)
     for line in body["lines"]:

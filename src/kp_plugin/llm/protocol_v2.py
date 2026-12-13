@@ -716,10 +716,19 @@ def select_products_v2(needs_envelope: dict[str, Any], profile_envelope: dict[st
         declared = profile_products[product.product_id]
         actual_sources = {json.dumps(source.model_dump(), sort_keys=True) for source in product.sources}
         declared_sources = {json.dumps(source, sort_keys=True) for source in declared["source_refs"]}
-        unit_matches = product.unit == "т" and declared["unit"] == "t"
+        unit_matches = (product.unit, declared["unit"]) in {("т", "t"), ("кг", "kg")}
         if (product.name != declared["name"] or not unit_matches
                 or product.status != declared["status"] or actual_sources != declared_sources):
             raise ProtocolV2Error("RESULT_INCONSISTENT", "/data/catalog", "P4Catalog values differ from Profile snapshot", stage="selection")
     internal_needs = customer_needs_from_envelope(needs)
-    result = select_legacy_products(internal_needs, catalog.products, product_ids=product_ids)
+    # P4 stock_quantity is already expressed in tons; catalog limits use the catalog unit.
+    products_by_mass = tuple(
+        product.model_copy(update={
+            "unit": "т",
+            "min_quantity": product.min_quantity / 1000 if product.min_quantity is not None else None,
+            "max_quantity": product.max_quantity / 1000 if product.max_quantity is not None else None,
+        }) if product.unit == "кг" else product
+        for product in catalog.products
+    )
+    result = select_legacy_products(internal_needs, products_by_mass, product_ids=product_ids)
     return build_selection_envelope(needs, profile, result, meta=meta)

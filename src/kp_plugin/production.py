@@ -137,6 +137,11 @@ def run_production(request: ProductionInput, output_dir: Path, *, base_dir: Path
             "delivery": {
                 "input_amount": settings.delivery_cost,
                 "currency": settings.currency,
+                "status": (
+                    "confirmed" if flow.calculation.complete_delivery_cost
+                    else "requires_confirmation" if settings.delivery_cost is not None
+                    else "unknown"
+                ),
                 "included_in_goods_total": False,
             },
             "calculation": flow.calculation.raw_output,

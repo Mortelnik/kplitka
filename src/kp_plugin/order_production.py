@@ -15,6 +15,7 @@ from kp_plugin.llm.protocol_v2 import (
     validate_envelope,
 )
 from kp_plugin.production_v2 import document_v2
+from kp_plugin.profile.seller import read_seller
 
 INPUT_KINDS = ("profile", "needs", "selection", "calculation_request")
 
@@ -82,7 +83,11 @@ def run_order_bundle(payload, output_dir: Path, resource_root: Path):
     if result["data"]["status"] == "blocked":
         return output
 
+    seller_file = payload.get("seller_xlsx")
+    seller = read_seller((resource_root / seller_file).resolve()) if seller_file else {}
+    if seller:
+        output["seller"] = seller
     document = document_v2(*(payload[kind] for kind in INPUT_KINDS), result, output_root=output_dir,
-                           resource_root=resource_root, meta=payload["calculation_request"]["meta"])
+                           resource_root=resource_root, meta=payload["calculation_request"]["meta"], seller=seller)
     output["document"] = document if isinstance(document, dict) else asdict(document)
     return output

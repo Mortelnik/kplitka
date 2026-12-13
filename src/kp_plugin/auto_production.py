@@ -12,6 +12,7 @@ from docx import Document
 from pydantic import BaseModel, ConfigDict, Field
 
 from kp_plugin.docgen.corporate import apply_corporate_style
+from kp_plugin.docgen.seller import apply_seller
 from kp_plugin.engine.calculation import calculate_offer
 from kp_plugin.engine.catalog_units import profile_delivery
 from kp_plugin.profile.auto_xlsx import load_auto_profile
@@ -83,7 +84,7 @@ def run_auto(request, output_dir, base_dir):
     target = output_dir / f"run-{uuid4().hex}"
     summary = {
         "ok": True, "gate_status": "INTERNAL_DRAFT", "client_offer": False, "profile_version": profile.version,
-        "profile_file": profile_path.name, "buyer": request.buyer, "as_of": request.as_of.isoformat(),
+        "profile_file": profile_path.name, "seller": profile.seller, "buyer": request.buyer, "as_of": request.as_of.isoformat(),
         "destination": request.destination, "quantity_pcs": sum(ordered.values()), "lines": rows,
         "goods_total": sum((row["total"] for row in rows), Decimal("0.00")), "delivery": delivery,
         "document_path": str(target / "offer.docx"), "summary_path": str(target / "offer.json"),
@@ -95,6 +96,7 @@ def run_auto(request, output_dir, base_dir):
         word = staging / "offer.docx"
         report = staging / "offer.json"
         render_auto(summary, word)
+        apply_seller(word, profile.seller)
         serialized = json.dumps(summary, default=str, ensure_ascii=False, indent=2)
         report.write_text(serialized, encoding="utf-8")
         Document(word)

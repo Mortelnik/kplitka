@@ -26,12 +26,14 @@ from docx import Document
 from pydantic import BaseModel, ConfigDict, Field
 
 from kp_plugin.docgen.gate import draft_budget_overrun, generate_readable_internal_draft
+from kp_plugin.docgen.seller import apply_seller
 from kp_plugin.engine.calculation import calculate_offer
 from kp_plugin.llm.needs import NeedsExtractor
 from kp_plugin.llm.p2_adapter import P2Settings
 from kp_plugin.llm.p4_catalog import load_p4_catalog
 from kp_plugin.orchestrator import Answer, run_flow
 from kp_plugin.profile.loader import load_catalog, load_prices, load_rules
+from kp_plugin.profile.seller import read_seller
 from kp_plugin.profile.validator import validate_profile
 
 
@@ -45,6 +47,7 @@ class AnswerInput(BaseModel):
 class ProductionInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     profile_dir: Path
+    seller_xlsx: Path | None = None
     raw_text: str = Field(min_length=1)
     needs: dict
     as_of: date
@@ -84,6 +87,8 @@ def run_production(request: ProductionInput, output_dir: Path, *, base_dir: Path
     if request.settings.as_of is not None and request.settings.as_of != order_date:
         raise ValueError("calculation_date_mismatch")
     folder = (base_dir / request.profile_dir).resolve()
+    seller_path = (base_dir / request.seller_xlsx).resolve() if request.seller_xlsx else folder / "profile.xlsx"
+    seller = read_seller(seller_path) if request.seller_xlsx or seller_path.is_file() else {}
     catalog_path, price_path = folder / "catalog.csv", folder / "price.csv"
     rules_path = folder / "rules.json"
     catalog = load_catalog(catalog_path)
@@ -121,6 +126,7 @@ def run_production(request: ProductionInput, output_dir: Path, *, base_dir: Path
             confirmed_sources=settings.input_sources, as_of=request.as_of,
             render_internal=partial(generate_readable_internal_draft, as_of=request.as_of, raw_text=request.raw_text),
         )
+        apply_seller(flow.document, seller)
         summary_path = flow.document.with_suffix(".json")
         summary = {
             "ok": True,
@@ -160,6 +166,8 @@ def run_production(request: ProductionInput, output_dir: Path, *, base_dir: Path
                 "calculation_trace": str(flow.calculation),
             },
         }
+        if seller:
+            summary["seller"] = seller
         if (overrun := draft_budget_overrun(flow.decision, flow.raw_text)) is not None:
             summary["budget_overrun"] = overrun
         # No attestation is supplied: successful publication is not gate approval.

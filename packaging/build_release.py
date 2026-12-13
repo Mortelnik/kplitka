@@ -11,7 +11,6 @@ from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
-DEMO = "docs/tasks/p3-production-wiring"
 PLUGIN = "plugins/fish-kp"
 SKILL_FILES = (
     "SKILL.md",
@@ -26,12 +25,9 @@ SKILL_FILES = (
 )
 PLUGIN_FILES = (f"{PLUGIN}/plugin.json",
                 *(f"{PLUGIN}/skills/generate-fish-kp/{name}" for name in SKILL_FILES))
-SAMPLE_FILES = ("positive-input.json", *(f"positive-demo/profile/{name}" for name in (
-    "catalog.csv", "price.csv", "rules.json", "warehouse_stock.csv",
-)))
 SOURCE_PATHS = (
     ".agents/plugins/marketplace.json", "src/kp_plugin", "pyproject.toml", "uv.lock",
-    *PLUGIN_FILES, *(f"{DEMO}/{name}" for name in SAMPLE_FILES),
+    *PLUGIN_FILES, "packaging/INSTALL.md",
 )
 
 
@@ -64,7 +60,7 @@ def build_release(ref: str, version: str | None, output: Path) -> Path:
             ".agents/plugins/marketplace.json": (staging / ".agents/plugins/marketplace.json").read_bytes(),
             "pyproject.toml": (staging / "pyproject.toml").read_bytes(),
             "uv.lock": (staging / "uv.lock").read_bytes(),
-            "INSTALL.md": (ROOT / "packaging/INSTALL.md").read_bytes(),
+            "INSTALL.md": (staging / "packaging/INSTALL.md").read_bytes(),
             f"runtime/{wheel.name}": wheel.read_bytes(),
             "release.json": (json.dumps({"source_commit": commit, "plugin_version": version,
                                         "runtime_wheel": wheel.name}, indent=2) + "\n").encode("utf-8"),
@@ -73,7 +69,6 @@ def build_release(ref: str, version: str | None, output: Path) -> Path:
         entries["plugins/fish-kp/plugin.json"] = (json.dumps(
             manifest, ensure_ascii=False, indent=2,
         ) + "\n").encode("utf-8")
-        entries.update({f"sample/{name}": (staging / DEMO / name).read_bytes() for name in SAMPLE_FILES})
 
         target = output / f"fish-kp-{version}-{commit[:7]}.zip"
         with ZipFile(target, "x", compression=ZIP_DEFLATED) as archive:

@@ -9,12 +9,19 @@ uv sync --locked --no-install-project
 $python = (Resolve-Path .venv/Scripts/python.exe).Path
 $wheel = (Get-ChildItem runtime/kp_plugin-*.whl).FullName
 uv pip install --no-deps --python $python $wheel
-& $python -I plugins/fish-kp/skills/generate-fish-kp/scripts/run_production.py --input sample/positive-input.json --output-dir out/sample
 ```
 
 Для Linux и macOS интерпретатор находится в `.venv/bin/python`.
-Учебный запуск должен создать внутренний DOCX и JSON с товарной суммой
-275,00 ₽. Данные в `sample/` вымышлены.
+Профили компании распространяются отдельным комплектом. Укажите путь к JSON заявки
+из этого комплекта. Для автопрофиля передайте режим `--auto-xlsx`:
+
+```powershell
+& $python -I plugins/fish-kp/skills/generate-fish-kp/scripts/run_production.py --auto-xlsx --input '<company-profiles>/automobiles/request.json' --output-dir out/draft
+```
+
+В Excel на листе «Реквизиты КП» заполните название продавца, телефон,
+электронную почту, ФИО и должность подписанта. Поля попадут в черновик.
+Пустые поля пропускаются. Строка внизу предназначена для ручной подписи.
 
 В Codex зарегистрируйте распакованную папку как локальный каталог плагинов
 и выберите `fish-kp`. Для вызова скрипта используйте интерпретатор среды,

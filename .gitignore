@@ -12,6 +12,7 @@ credentials.json
 service-account*.json
 /requests/final/
 private_data/
+/company-profiles/
 
 # Python environments, caches and build outputs
 .venv/

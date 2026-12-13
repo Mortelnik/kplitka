@@ -9,6 +9,7 @@ from pathlib import Path
 
 from kp_plugin.engine.catalog_units import decimal_value, unit_code
 from kp_plugin.profile.pilot_xlsx import read_pilot_sheets, table_records, workbook_date
+from kp_plugin.profile.seller import seller_from_workbook
 
 POLICY_SHEET = "Правила и поставка"
 SHEETS = ("Каталог", "Прайс", "Остатки", POLICY_SHEET)
@@ -21,6 +22,7 @@ class AutoProfile:
     prices: dict
     available: dict
     rules: dict
+    seller: dict[str, str]
 
 
 def index_skus(records):
@@ -149,4 +151,5 @@ def load_auto_profile(path: Path, as_of: date, skus: set[str]):
 
     return AutoProfile("sha256:" + hashlib.sha256(content).hexdigest(), catalog, prices, available,
                        {"piece_discount": template_discount(conditions),
-                        "delivery_tariffs": tariff_rows(sheets[POLICY_SHEET], conditions, base)})
+                        "delivery_tariffs": tariff_rows(sheets[POLICY_SHEET], conditions, base)},
+                       seller_from_workbook(content))

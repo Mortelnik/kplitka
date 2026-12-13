@@ -14,6 +14,7 @@ from uuid import uuid4
 from docx import Document
 from docx.shared import Inches, Pt
 
+from kp_plugin.docgen.seller import apply_seller
 from kp_plugin.llm.protocol_v2 import (
     EDUCATIONAL_MARKING,
     ProtocolV2Error,
@@ -392,6 +393,7 @@ def publish_document_result(
     output_root: str | Path,
     resource_root: str | Path,
     meta: dict[str, Any],
+    seller: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Publish DOCX and summary as a same-filesystem atomic directory rename."""
     profile = validate_envelope(profile_envelope, expected_kind="profile")
@@ -441,6 +443,8 @@ def publish_document_result(
         docx_path = staging / "offer.docx"
         summary_path = staging / "summary.json"
         _render_document(docdata, template_path, docx_path, cases)
+        if seller:
+            apply_seller(docx_path, {key: value for key, value in seller.items() if key != "company"})
         summary_path.write_bytes(canonical_json_bytes(summary))
         Document(docx_path)
         if json.loads(summary_path.read_text(encoding="utf-8")) != summary:

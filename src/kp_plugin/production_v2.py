@@ -190,6 +190,7 @@ def document_v2(
     resource_root: str | Path,
     meta: dict[str, Any],
     case_ids: tuple[str, ...] = (),
+    seller: dict[str, str] | None = None,
 ) -> ProtocolV2DocumentRun | dict[str, Any]:
     """Compose document objects from current snapshots and an opaque ready P2 body.
 
@@ -198,6 +199,9 @@ def document_v2(
     """
     try:
         profile = validate_envelope(profile_envelope, expected_kind="profile")
+        if seller and seller.get("company") and seller["company"] != profile["data"]["seller"]["name"]:
+            raise ProtocolV2Error("RESULT_INCONSISTENT", "/data/seller/name",
+                                  "Название продавца в Excel отличается от снимка Profile", stage="document")
         document_data = build_document_data_envelope(
             profile,
             needs_envelope,
@@ -230,6 +234,7 @@ def document_v2(
             output_root=output_root,
             resource_root=resource_root,
             meta=meta,
+            seller=seller,
         )
         return ProtocolV2DocumentRun(document_data, summary, result)
     except ProtocolV2Error as error:

@@ -23,11 +23,11 @@ SKILL_FILES = (
     "scripts/run_production.py",
     "scripts/smoke_docx.py",
 )
-PLUGIN_FILES = (f"{PLUGIN}/plugin.json",
+PLUGIN_FILES = (f"{PLUGIN}/plugin.json", f"{PLUGIN}/assets/kpshka.png",
                 *(f"{PLUGIN}/skills/generate-fish-kp/{name}" for name in SKILL_FILES))
 SOURCE_PATHS = (
     ".agents/plugins/marketplace.json", "src/kp_plugin", "pyproject.toml", "uv.lock",
-    *PLUGIN_FILES, "packaging/INSTALL.md",
+    *PLUGIN_FILES, "packaging/INSTALL.md", "docs/marketplace_card.md",
 )
 
 
@@ -60,6 +60,7 @@ def build_release(ref: str, version: str | None, output: Path) -> Path:
             ".agents/plugins/marketplace.json": (staging / ".agents/plugins/marketplace.json").read_bytes(),
             "pyproject.toml": (staging / "pyproject.toml").read_bytes(),
             "uv.lock": (staging / "uv.lock").read_bytes(),
+            "MARKETPLACE_CARD.md": (staging / "docs/marketplace_card.md").read_bytes(),
             "INSTALL.md": (staging / "packaging/INSTALL.md").read_bytes(),
             f"runtime/{wheel.name}": wheel.read_bytes(),
             "release.json": (json.dumps({"source_commit": commit, "plugin_version": version,

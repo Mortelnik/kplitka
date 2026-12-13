@@ -217,6 +217,7 @@ def main(argv: list[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--protocol-v2", action="store_true", help="Run a prepared order bundle")
     mode.add_argument("--auto-xlsx", action="store_true", help="Calculate an order from an automotive pilot workbook")
+    mode.add_argument("--seafood-order", action="store_true", help="Calculate a seafood order from a company profile")
     args = parser.parse_args(argv)
     try:
         source = args.input.read_text(encoding="utf-8-sig")
@@ -225,6 +226,10 @@ def main(argv: list[str] | None = None) -> int:
             from kp_plugin.order_production import run_order_bundle
 
             result = run_order_bundle(json.loads(source), args.output_dir, base)
+        elif args.seafood_order:
+            from kp_plugin.seafood_production import SeafoodInput, run_seafood
+
+            result = run_seafood(SeafoodInput.model_validate_json(source), args.output_dir, base)
         elif args.auto_xlsx:
             from kp_plugin.auto_production import AutoInput, run_auto
 

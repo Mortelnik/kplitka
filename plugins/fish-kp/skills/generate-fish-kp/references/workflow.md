@@ -155,3 +155,22 @@ seller_xlsx задаётся на верхнем уровне пакета. В �
 counterparties.csv в profile_dir, при наличии отметки «да» и источника.
 Если запись не подтверждена, покажи причину и уточни данные. Не вычисляй
 стаж по ИНН или из переписки. В автопрофиле применяется скидка из Excel.
+
+## Многопозиционный заказ seafood из CSV
+
+Вызови тот же launcher с `--seafood-order --input request.json --output-dir out`.
+JSON принимает profile_dir, as_of, buyer, необязательный buyer_details,
+destination, deliver_by, mixed_loading, remainder_pickup, stock_confirmation
+и lines со sku и quantity_tons. Подтверждение наличия относится ко всем
+строкам заявки. Этот вход поддерживает профиль с явно пустым списком скидок.
+Смена данных требует нового запуска, он сохраняет прежний комплект.
+
+В rules.json секция seafood_logistics содержит container_capacity_tons,
+destinations (address и direction) и tariffs (direction, basis, currency, amount,
+valid_from/valid_to, source_ref, vat_basis и vat_rate_percent). basis принимает
+per_order или per_full_container. vat_basis принимает included, excluded,
+not_applicable или null. Поля НДС берутся только из подтверждённых условий.
+JSON является машинным источником тарифа для seafood. Тарифное поле Excel
+и его подпись относятся к справочной копии, при изменениях сверяй их с JSON.
+Отгрузка остатка требует согласования, если самовывоз явно не выбран.
+Суммы DOCX и JSON берутся из Р2. Результат всегда внутренний черновик.

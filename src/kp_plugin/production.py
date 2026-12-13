@@ -188,10 +188,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--protocol-v2", action="store_true", help="Run a prepared order bundle")
     args = parser.parse_args(argv)
     try:
-        request = ProductionInput.model_validate_json(args.input.read_text(encoding="utf-8-sig"))
-        result = run_production(request, args.output_dir, base_dir=args.input.resolve().parent)
+        source = args.input.read_text(encoding="utf-8-sig")
+        base = args.input.resolve().parent
+        if args.protocol_v2:
+            from kp_plugin.order_production import run_order_bundle
+
+            result = run_order_bundle(json.loads(source), args.output_dir, base)
+        else:
+            request = ProductionInput.model_validate_json(source)
+            result = run_production(request, args.output_dir, base_dir=base)
     except (OSError, ValueError, TypeError, ArithmeticError, KeyError, AttributeError, csv.Error) as error:
         message = (f"Missing required input field: {error.args[0]}"
                    if isinstance(error, KeyError) else str(error))

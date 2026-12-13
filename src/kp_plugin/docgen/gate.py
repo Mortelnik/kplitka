@@ -1,5 +1,6 @@
 """Fail-closed local commercial gate; attestations come from a trusted caller, not hashes."""
 
+import re
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import date
@@ -286,7 +287,8 @@ def generate_internal_draft(decision: GateDecision, output_path: str | Path) -> 
 
 
 def generate_priced_internal_draft(decision: GateDecision, output_path: str | Path, *,
-                                  as_of: date, delivery_terms: tuple[str, ...] | None = None) -> Path:
+                                  as_of: date, delivery_terms: tuple[str, ...] | None = None,
+                                  budget_note: str | None = None) -> Path:
     """Compact TEST ONLY review, never commercial approval or a substitute for diagnostics.
 
     No company identity, contacts or delivery promises are inferred. The caller keeps
@@ -311,13 +313,40 @@ def generate_priced_internal_draft(decision: GateDecision, output_path: str | Pa
             for field in ("Способ поставки", "Срок поставки", "Оплата")
         ),
         contacts=("Контактные данные не предоставлены.",) if delivery_terms is None else (),
-        notes=("Стоимость приведена только для проверки оформления, не является коммерческим предложением.",),
+        notes=(
+            *((budget_note,) if budget_note else ()),
+            "Стоимость приведена только для проверки оформления, не является коммерческим предложением.",
+        ),
     )
     return build_offer_document(offer, output_path)
 
 
+def draft_budget_overrun(decision: GateDecision, raw_text: str) -> dict[str, Decimal | str] | None:
+    """Compare only an explicit RUB request budget with the calculated goods total."""
+    result = decision.calculation
+    needs = decision.assessment.needs
+    if not result.successful_calculation or result.invocation is None or needs.budget_limit is None:
+        return None
+    currency = result.invocation.settings.currency
+    if currency != "RUB":
+        return None
+    amounts = re.findall(
+        r"\bбюджет\s*(?:[:—-]\s*)?(?:до\s+)?"
+        r"([0-9]+(?:[ \u00a0\u202f][0-9]{3})*(?:[.,][0-9]+)?)\s*"
+        r"(?:₽|(?:рублей|рубля|рубль|руб|RUB)\b)",
+        raw_text, flags=re.IGNORECASE,
+    )
+    budget = Decimal(str(needs.budget_limit))
+    if len(amounts) != 1 or Decimal(re.sub(r"\s", "", amounts[0]).replace(",", ".")) != budget:
+        return None
+    total = result.raw_output["total"]
+    if total <= budget:
+        return None
+    return {"limit": budget, "goods_total": total, "excess": total - budget, "currency": currency}
+
+
 def generate_readable_internal_draft(decision: GateDecision, output_path: Path, *,
-                                     as_of: date) -> Path:
+                                     as_of: date, raw_text: str = "") -> Path:
     """Render the operator's draft while production retains diagnostics in JSON."""
     result = decision.calculation
     if result.successful_calculation and result.invocation is not None:
@@ -330,9 +359,21 @@ def generate_readable_internal_draft(decision: GateDecision, output_path: Path, 
                 f"Стоимость доставки по входным данным — {amount} {currency}. "
                 "Тариф требует подтверждения."
             )
+        overrun = draft_budget_overrun(decision, raw_text)
+        budget_note = None
+        if overrun is not None:
+            budget, total, excess = (
+                f"{overrun[key]:,.2f}".replace(",", " ").replace(".", ",")
+                for key in ("limit", "goods_total", "excess")
+            )
+            budget_note = (
+                f"Бюджет заявки — {budget} ₽. Товарный итог — {total} ₽. "
+                f"Превышение бюджета — {excess} ₽ без учёта доставки."
+            )
         return generate_priced_internal_draft(
             decision, output_path, as_of=as_of,
             delivery_terms=(delivery, "Товарный итог указан без доставки."),
+            budget_note=budget_note,
         )
 
     document = Document()

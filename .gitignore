@@ -35,3 +35,12 @@ Thumbs.db
 ~$*
 *.log
 *.tmp
+
+# Local company data and generated release / offer artifacts
+/company-profiles-*/
+**/counterparties.local.csv
+*.xlsx.inspect.ndjson
+/.envrc
+/.Python
+/*.bundle
+/*.zip

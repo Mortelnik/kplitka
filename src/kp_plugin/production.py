@@ -32,6 +32,7 @@ from kp_plugin.llm.needs import NeedsExtractor
 from kp_plugin.llm.p2_adapter import P2Settings
 from kp_plugin.llm.p4_catalog import load_p4_catalog
 from kp_plugin.orchestrator import Answer, run_flow
+from kp_plugin.profile.counterparties import confirmed_first_deal
 from kp_plugin.profile.loader import load_catalog, load_prices, load_rules
 from kp_plugin.profile.seller import read_seller
 from kp_plugin.profile.validator import validate_profile
@@ -48,6 +49,7 @@ class ProductionInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     profile_dir: Path
     seller_xlsx: Path | None = None
+    counterparty_id: str | None = Field(default=None, min_length=1)
     raw_text: str = Field(min_length=1)
     needs: dict
     as_of: date
@@ -100,7 +102,19 @@ def run_production(request: ProductionInput, output_dir: Path, *, base_dir: Path
     # Bind the actual executed source artifact, not a caller-supplied label.
     from kp_plugin.engine import calculation
 
+    counterparty = None
+    tenure = request.settings.client_tenure_years
+    if request.counterparty_id is not None:
+        if tenure != 0:
+            raise ValueError("Стаж задаётся либо по таблице контрагентов, либо во входных настройках")
+        first_deal, source = confirmed_first_deal(folder / "counterparties.csv", request.counterparty_id, request.as_of)
+        years = request.as_of.year - first_deal.year
+        years -= (request.as_of.month, request.as_of.day) < (first_deal.month, first_deal.day)
+        tenure = Decimal(years)
+        counterparty = {"id": request.counterparty_id, "first_deal_on": first_deal, "source_ref": source}
+
     settings = request.settings.model_copy(update={
+        "client_tenure_years": tenure,
         "profile_id": request.settings.profile_id or folder.name,
         "profile_version": _hash(catalog_path),
         "price_snapshot_id": _hash(price_path),
@@ -168,6 +182,8 @@ def run_production(request: ProductionInput, output_dir: Path, *, base_dir: Path
         }
         if seller:
             summary["seller"] = seller
+        if counterparty:
+            summary["counterparty"] = counterparty
         if (overrun := draft_budget_overrun(flow.decision, flow.raw_text)) is not None:
             summary["budget_overrun"] = overrun
         # No attestation is supplied: successful publication is not gate approval.

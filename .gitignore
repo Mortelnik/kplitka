@@ -44,3 +44,5 @@ Thumbs.db
 /.Python
 /*.bundle
 /*.zip
+/docs/defense/
+/docs/defense*.zip

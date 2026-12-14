@@ -660,7 +660,8 @@ def build_profiles(source, target):
                 if path.is_file():
                     destination = target / path.relative_to(staging)
                     destination.parent.mkdir(parents=True, exist_ok=True)
-                    path.replace(destination)
+                    # Write in place so Windows NTFS inherits target's ACL instead of TemporaryDirectory's private ACL.
+                    destination.write_bytes(path.read_bytes())
 
 
 def main(argv=None):

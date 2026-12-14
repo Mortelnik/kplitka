@@ -1,0 +1,3 @@
+product_id,name,category,unit,status,source_ref,is_fictional
+DEMO-01,Филе рыбы Лазорь,рыба,т,active,Учебный каталог,да
+DEMO-02,Филе рыбы Снежница,рыба,кг,active,Учебный каталог,да

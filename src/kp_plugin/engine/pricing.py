@@ -207,6 +207,14 @@ def discount(rules, order, product, quantity, balance, fulfillment):
     entries = required(policy, "rules", "/rules/discounts")
     if not isinstance(entries, list):
         raise CalculationBlocked("RULE_INVALID", "/rules/discounts/rules", "Укажите список скидок.")
+    if fulfillment.get("small_wholesale") is True and (
+        policy.get("small_wholesale_no_discounts") is True
+        or rules.get("hard_limits", {}).get("small_wholesale_no_discounts") is True
+    ):
+        reason = "Мелкий опт (скидки не предусмотрены)"
+        if order.requested_discount_percent is not None and order.requested_discount_percent > 0:
+            raise CalculationBlocked("DISCOUNT_EXCEEDED", "/requested_discount_percent", f"{reason}. Лимит 0%.")
+        return ZERO, ZERO, reason, []
     applied = []
     ids = set()
     for index, rule in enumerate(entries):

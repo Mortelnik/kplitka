@@ -1,0 +1,3 @@
+line_id,product_id,actual_date,on_hand_tons,reserved_other_tons,saleability,source_ref,is_fictional
+DEMO-STOCK-01,DEMO-01,2026-12-14,4.0,0.5,saleable,Учебный склад,да
+DEMO-STOCK-02,DEMO-02,2026-12-14,2.0,0,saleable,Учебный склад,да

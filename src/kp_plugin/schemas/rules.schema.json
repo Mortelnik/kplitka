@@ -27,6 +27,10 @@
     "discounts": {
       "type": "object",
       "properties": {
+        "small_wholesale_no_discounts": {
+          "type": "boolean",
+          "description": "Запрещает скидки при массе заказа до seafood_logistics.small_wholesale_threshold_tons включительно."
+        },
         "mode": {"enum": ["best_one", "sum", "sum_capped"]},
         "cap_percent": {"type": "number", "minimum": 0, "maximum": 100},
         "rules": {

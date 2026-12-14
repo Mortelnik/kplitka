@@ -9,6 +9,7 @@ from kp_plugin.engine.catalog_units import decimal_value, unit_code
 from kp_plugin.profile.pilot_xlsx import read_pilot_sheets, table_records, workbook_date
 from kp_plugin.profile.pricing_rules import price_tax, workbook_rules
 from kp_plugin.profile.seller import seller_from_workbook
+from kp_plugin.profile.validator import seller_name_conflict
 
 POLICY_SHEET = "Правила и поставка"
 SHEETS = ("Каталог", "Прайс", "Остатки", POLICY_SHEET)
@@ -75,8 +76,12 @@ def load_auto_profile(path: Path):
         raise ValueError("Нужен файл учебного профиля XLSX размером до 16 МБ")
     content = path.read_bytes()
     sheets, base = read_pilot_sheets(content, SHEETS)
-    catalog_rows = index_skus(table_records(sheets["Каталог"], "Артикул / ID авто"))
     conditions = index_skus(table_records(sheets[POLICY_SHEET], "Условие"))
+    seller_name = str(conditions.get("Название продавца", (None, {}))[1].get("Значение") or "").strip()
+    seller = seller_from_workbook(content)
+    if conflict := seller_name_conflict(seller_name, seller.get("company")):
+        raise ValueError(f"/seller/company — {conflict}")
+    catalog_rows = index_skus(table_records(sheets["Каталог"], "Артикул / ID авто"))
     catalog = {}
     for sku, (number, row) in catalog_rows.items():
         if unit_code(row.get("Ед. продажи")) != "pcs" or not row.get("Марка") or not row.get("Модель"):
@@ -121,7 +126,8 @@ def load_auto_profile(path: Path):
     rules = workbook_rules({label: {"number": number, "value": row.get("Значение")}
                             for label, (number, row) in conditions.items()})
     rules["delivery_tariffs"] = tariff_rows(sheets[POLICY_SHEET], conditions, base)
-    seller = seller_from_workbook(content)
+    if seller_name:
+        rules["seller_name"] = seller_name
     return AutoProfile("sha256:" + hashlib.sha256(content).hexdigest(),
                        {"catalog": catalog, "prices": prices, "stocks": stocks, "rules": rules,
                         "stock_policy": "dated_workbook", "seller": seller}, seller)

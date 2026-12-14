@@ -9,12 +9,14 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from docx import Document
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
+from pydantic_core import PydanticCustomError
 
 from kp_plugin.docgen.profile_offer import render_profile_offer
 from kp_plugin.docgen.summary import delivery_questions, profile_summary
 from kp_plugin.engine.catalog_units import pricing_quantity, unit_code
-from kp_plugin.engine.pricing import Line, Order, calculate
+from kp_plugin.engine.pricing import CalculationBlocked, Line, Order
+from kp_plugin.production import calculate_profile_order, input_error_result
 from kp_plugin.profile.seafood_order import load_seafood_pricing
 from kp_plugin.profile.seafood_xlsx import import_seafood
 from kp_plugin.profile.seller import seller_from_workbook
@@ -23,17 +25,21 @@ from kp_plugin.profile.seller import seller_from_workbook
 class SeafoodLine(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     sku: str = Field(min_length=1)
-    quantity_tons: Decimal | None = Field(default=None, gt=0)
+    category: str | None = None
     quantity: Decimal | None = Field(default=None, gt=0)
     unit: str | None = None
+    quantity_tons: Decimal | None = Field(default=None, gt=0, validate_default=True)
 
-    @model_validator(mode="after")
-    def check_quantity(self):
-        if self.quantity_tons is not None and self.quantity is None and self.unit is None:
-            return self
-        if (self.quantity_tons is None and self.quantity is not None and self.unit is not None
-                and unit_code(self.unit) in {"t", "kg"}):
-            return self
+    @field_validator("quantity_tons")
+    @classmethod
+    def check_quantity(cls, tons, info: ValidationInfo):
+        quantity, unit = info.data.get("quantity"), info.data.get("unit")
+        if tons is None and (quantity is None or unit is None):
+            raise PydanticCustomError("seafood_quantity_missing", "Укажите количество в тоннах или количество и единицу (т/кг).")
+        if tons is not None and quantity is None and unit is None:
+            return tons
+        if tons is None and unit_code(unit) in {"t", "kg"}:
+            return None
         raise ValueError("Укажите quantity_tons или пару quantity и unit в т/кг.")
 
 
@@ -56,6 +62,7 @@ class SeafoodInput(BaseModel):
     remainder_pickup: bool = False
     stock_confirmation: StockConfirmation
     requested_discount_percent: Decimal | None = Field(default=None, ge=0)
+    budget_limit: Decimal | None = Field(default=None, gt=0)
     lines: tuple[SeafoodLine, ...] = Field(min_length=1)
 
     @field_validator("mixed_loading", "remainder_pickup", mode="before")
@@ -67,12 +74,20 @@ class SeafoodInput(BaseModel):
 
 
 def prepare_order(request, folder):
-    profile = load_seafood_pricing(folder)
+    try:
+        profile = load_seafood_pricing(folder)
+    except CalculationBlocked as error:
+        if error.code != "PRODUCT_NOT_FOUND":
+            raise
+        # A dangling price/stock SKU blocks loading the profile itself.
+        return {**input_error_result(error, profile_mode=True), "alternatives": [], "request_changes": []}
     lines = tuple(Line(item.sku, item.quantity_tons, "t") if item.quantity_tons is not None
                   else Line(item.sku, item.quantity, unit_code(item.unit)) for item in request.lines)
     order = Order(request.as_of, lines, request.destination, request.requested_discount_percent,
                   request.mixed_loading, request.remainder_pickup, request.stock_confirmation.model_dump(mode="json"))
-    calculation = calculate(profile, order)
+    calculation = calculate_profile_order(profile, order, request)
+    if isinstance(calculation, dict):
+        return calculation
     rows = [{**row, "item_id": f"item-{index}", "product_id": row["sku"],
              "quantity_tons": format(pricing_quantity(row["quantity"], row["quantity_unit"], "t"), "f"),
              "gross_before_discount": row["base_amount"], "gross_after_discount": row["gross"],
@@ -112,6 +127,8 @@ def run_seafood(request, output_dir, base_dir):
         else:
             calculation = prepare_order(request, folder)
             seller = {}
+        if calculation.get("ok") is False:
+            return calculation
         summary = {"ok": True, **calculation, **source, "gate_status": "INTERNAL_DRAFT", "client_offer": False,
                    "buyer": request.buyer, "buyer_details": list(request.buyer_details), "seller": seller,
                    "destination": request.destination, "deliver_by": request.deliver_by.isoformat(),

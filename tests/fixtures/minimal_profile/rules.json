@@ -1,0 +1,40 @@
+{
+  "seller_name": "ООО «Морской Атлас Демо»",
+  "seller": {
+    "company": "ООО «Морской Атлас Демо»",
+    "email": "seller@example.invalid",
+    "is_fictional": true
+  },
+  "pricing": {"currency": "RUB"},
+  "offer_validity_days": 7,
+  "discounts": {
+    "mode": "best_one",
+    "rules": [
+      {
+        "id": "demo-seasonal",
+        "type": "seasonal_full_stock",
+        "percent": 3,
+        "conditions": {"max_order_month": 12},
+        "source_ref": "Учебное правило скидки",
+        "is_fictional": true
+      }
+    ]
+  },
+  "seafood_logistics": {
+    "container_capacity_tons": "20",
+    "destinations": [{"address": "Учебный причал", "direction": "Учебное направление"}],
+    "tariffs": [
+      {
+        "direction": "Учебное направление",
+        "basis": "per_order",
+        "currency": "RUB",
+        "amount": "5000.00",
+        "vat_basis": "not_applicable",
+        "valid_from": "2026-12-01",
+        "valid_to": "2026-12-31",
+        "source_ref": "Учебный тариф",
+        "is_fictional": true
+      }
+    ]
+  }
+}

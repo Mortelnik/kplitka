@@ -12,6 +12,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = "plugins/fish-kp"
+SKILL = f"{PLUGIN}/skills/generate-fish-kp"
 SKILL_FILES = (
     "SKILL.md",
     "assets/smoke-input.json",
@@ -24,7 +25,7 @@ SKILL_FILES = (
     "scripts/smoke_docx.py",
 )
 PLUGIN_FILES = (f"{PLUGIN}/plugin.json", f"{PLUGIN}/assets/kpshka.png",
-                *(f"{PLUGIN}/skills/generate-fish-kp/{name}" for name in SKILL_FILES))
+                *(f"{SKILL}/{name}" for name in SKILL_FILES))
 SOURCE_PATHS = (
     ".agents/plugins/marketplace.json", "src/kp_plugin", "pyproject.toml", "uv.lock",
     *PLUGIN_FILES, "packaging/INSTALL.md", "docs/marketplace_card.md",
@@ -56,13 +57,15 @@ def build_release(ref: str, version: str | None, output: Path) -> Path:
         subprocess.run(["uv", "build", "--wheel", "--out-dir", str(wheel_dir)],
                        cwd=staging, env=env, check=True)
         wheel, = wheel_dir.glob("*.whl")
+        wheel_data = wheel.read_bytes()
         entries = {
             ".agents/plugins/marketplace.json": (staging / ".agents/plugins/marketplace.json").read_bytes(),
             "pyproject.toml": (staging / "pyproject.toml").read_bytes(),
             "uv.lock": (staging / "uv.lock").read_bytes(),
             "MARKETPLACE_CARD.md": (staging / "docs/marketplace_card.md").read_bytes(),
             "INSTALL.md": (staging / "packaging/INSTALL.md").read_bytes(),
-            f"runtime/{wheel.name}": wheel.read_bytes(),
+            f"runtime/{wheel.name}": wheel_data,
+            f"{SKILL}/runtime/{wheel.name}": wheel_data,
             "release.json": (json.dumps({"source_commit": commit, "plugin_version": version,
                                         "runtime_wheel": wheel.name}, indent=2) + "\n").encode("utf-8"),
         }

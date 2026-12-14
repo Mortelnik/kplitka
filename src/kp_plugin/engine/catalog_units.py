@@ -92,6 +92,7 @@ def piece_discount(rules, requested_discount):
     if not policy or "percent" not in policy or not policy.get("source_ref"):
         raise ValueError("Уточните скидку в автомобильном профиле, включая явно установленный 0%")
     percent = decimal_value(policy["percent"], "скидка профиля")
-    if percent > 100 or decimal_value(requested_discount, "запрошенная скидка") > percent:
+    requested = decimal_value(requested_discount, "запрошенная скидка")
+    if percent > 100 or requested > percent:
         raise ValueError("Запрошенная или настроенная скидка превышает допустимый предел")
-    return percent / 100, policy["source_ref"]
+    return (requested or percent) / 100, policy["source_ref"]

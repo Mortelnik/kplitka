@@ -12,9 +12,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
+      - name: Install PDF test tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libreoffice-writer poppler-utils
+          command -v libreoffice
+          command -v pdftotext
       - run: pip install -e ".[dev]"
-      - run: python scripts/validate_package.py
-      - run: python -m pytest -v
+      - run: python scripts/check.py
 
   company-profile-smoke:
     runs-on: ubuntu-latest

@@ -14,11 +14,12 @@ import shutil
 import sys
 import tempfile
 from copy import deepcopy
-from dataclasses import asdict, dataclass, is_dataclass
+from dataclasses import asdict, dataclass, is_dataclass, replace
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import ROUND_CEILING, ROUND_DOWN, Decimal
 from enum import Enum
 from functools import partial
+from itertools import product
 from pathlib import Path
 from xml.etree import ElementTree as ET
 from zipfile import BadZipFile
@@ -31,6 +32,13 @@ from kp_plugin.docgen.profile_offer import render_profile_offer
 from kp_plugin.docgen.seller import apply_seller
 from kp_plugin.docgen.summary import delivery_questions, profile_summary
 from kp_plugin.engine.calculation import calculate_offer
+from kp_plugin.engine.catalog_units import decimal_value, pricing_quantity, unit_code
+from kp_plugin.engine.pricing import (
+    CalculationBlocked,
+    calculate,
+    check_stock,
+    dated_price,
+)
 from kp_plugin.llm.needs import NeedsExtractor
 from kp_plugin.llm.p2_adapter import P2Settings
 from kp_plugin.llm.p4_catalog import load_p4_catalog
@@ -90,20 +98,45 @@ def _json_default(value):
 
 
 def summarize_questions(flow):
-    questions = []
+    questions = {}
     for question in flow.remaining_questions:
         prefix = f"/needs/positions/{question.position}" if question.position is not None else "/needs"
-        questions.append({"field_path": f"{prefix}/{question.field_name}",
-                          "question_ru": question.question, "reason": "missing_data", "blocking": True})
+        path = f"{prefix}/{question.field_name}"
+        questions[path] = {"field_path": path, "question_ru": question.question,
+                           "reason": "missing_data", "blocking": True}
     for problem in flow.assessment.problems:
         prefix = (f"/needs/positions/{problem.request_position}"
                   if problem.request_position is not None else "/needs")
-        missing_fields = [item.field_path for item in problem.request.missing_data]
+        missing = problem.request.missing_data
         for index, question in enumerate(problem.response.questions):
-            field_path = missing_fields[index] if index < len(missing_fields) else prefix
-            questions.append({"field_path": field_path, "question_ru": question,
-                              "reason": problem.response.reason.value, "blocking": True})
-    return [{"id": f"question-{index}", **question} for index, question in enumerate(questions, 1)]
+            field_path = prefix
+            if index < len(missing):
+                datum = missing[index]
+                field_path = datum.field_path
+                if problem.request_position is not None:
+                    item_path = f"items[{problem.request_position - 1}]."
+                    if field_path.startswith(item_path):
+                        field_path = f"{prefix}/{field_path.removeprefix(item_path)}"
+                if datum.label.startswith("Уточните поля позиции "):
+                    # The bridge also emits a missing datum for each named field.
+                    continue
+                if datum.label.startswith(("Уточните ", "Укажите ")):
+                    question = datum.label
+                if datum.label.startswith("Уточните подтверждённое название или product_id"):
+                    field_path = f"{prefix}/product_name"
+                elif datum.label.startswith("Уточните product_id для позиции"):
+                    field_path = f"{prefix}/product_identity"
+            elif problem.request.cost and index < len(problem.request.cost.unknown_components):
+                component = problem.request.cost.unknown_components[index]
+                if component in {"delivery", "delivery_not_in_p2_total"}:
+                    # The final delivery summary supplies this question when still unresolved.
+                    continue
+                field_path = f"/calculation/unknown_components/{component}"
+            elif index < len(problem.request.conflicts):
+                field_path = problem.request.conflicts[index].field_path
+            questions.setdefault(field_path, {"field_path": field_path, "question_ru": question,
+                                               "reason": problem.response.reason.value, "blocking": True})
+    return [{"id": f"question-{index}", **question} for index, question in enumerate(questions.values(), 1)]
 
 
 def profile_expiry(folder, rules, as_of):
@@ -139,6 +172,18 @@ def summarize_needs(summary, flow, folder):
     if flow.calculation.successful_calculation:
         invocation = flow.calculation.invocation
         sku = invocation.product_id
+        output = summary["calculation"]
+        if output["discount_amount"] > 0:
+            ref = output.get("discount_source")
+            for index, rule in enumerate(invocation.rules["discounts"]["rules"]):
+                if output.get("discount_rule", "").rsplit(" (", 1)[0] == rule["id"]:
+                    ref = rule.get("source_ref") or f"rules.json#/discounts/rules/{index}"
+                    break
+            if ref:
+                sources.append({"kind": "discount", "product_id": sku, "source_ref": ref})
+        if summary["delivery"]["status"] == "confirmed":
+            sources.extend({"kind": "tariff", "source_ref": ref.source_id, "locator": ref.locator}
+                           for ref in invocation.settings.delivery_sources)
         with (folder / "price.csv").open(encoding="utf-8-sig", newline="") as stream:
             reader = csv.DictReader(stream)
             for row in reader:
@@ -146,9 +191,14 @@ def summarize_needs(summary, flow, folder):
                     sources.append({"kind": "price", "product_id": sku,
                                     "source_ref": f"price.csv, строка {reader.line_num}"})
                     break
+    if counterparty := summary.get("counterparty"):
+        sources.append({"kind": "counterparty", "source_ref": counterparty["source_ref"]})
     for binding in flow.assessment.bindings:
         product = next((p for p in flow.assessment.profile.products if p.product_id == binding.product_id), None)
         if product is not None:
+            sources.extend({"kind": "catalog", "product_id": binding.product_id,
+                            "source_ref": ref.source_id, "locator": ref.locator}
+                           for ref in product.sources)
             sources.extend({"kind": "stock", "product_id": binding.product_id, "source_ref": ref.locator}
                            for ref in product.stock_sources)
     summary["remaining_questions"].extend(delivery_questions(summary["delivery"]))
@@ -169,10 +219,12 @@ def render_needs_offer(flow, summary, request, folder, rules):
         output = summary["calculation"]
         invocation = flow.calculation.invocation
         price = invocation.prices[invocation.product_id]
-        view.update(goods_total=output["total"], known_total=output["total"], goods_vat=output["tax"],
+        price_unit = unit_code(price.get("unit") or invocation.catalog[invocation.product_id]["unit"])
+        view.update(goods_vat=output["tax"],
                     lines=[{"sku": invocation.product_id, "product_name": output["product"],
-                            "quantity": invocation.quantity_tons, "quantity_unit": "t",
-                            "unit_price": price.get("unit_price_rub_per_t"), "unit": "t",
+                            "quantity": output.get("quantity", invocation.quantity_tons),
+                            "quantity_unit": output.get("unit", "t"),
+                            "unit_price": price.get("unit_price") or price.get("unit_price_rub_per_t"), "unit": price_unit,
                             "discount_amount": output["discount_amount"], "vat": output["tax"], "gross": output["total"]}])
     if summary["delivery"]["status"] == "confirmed":
         view["delivery"] = {**summary["delivery"], "amount": summary["delivery"]["input_amount"]}
@@ -289,8 +341,8 @@ def run_production(request: ProductionInput, output_dir: Path, *, base_dir: Path
         if (overrun := draft_budget_overrun(flow.decision, flow.raw_text)) is not None:
             summary["budget_overrun"] = overrun
         if structured_questions:
-            render_needs_offer(flow, summary, request, folder, rules)
             summarize_needs(summary, flow, folder)
+            render_needs_offer(flow, summary, request, folder, rules)
         else:
             apply_seller(flow.document, seller)
         # No attestation is supplied: successful publication is not gate approval.
@@ -317,11 +369,194 @@ def run_production(request: ProductionInput, output_dir: Path, *, base_dir: Path
             shutil.rmtree(unpublished)
 
 
+def _replacement_skus(profile, line, requested_line):
+    catalog = profile["catalog"]
+    category = requested_line.category or catalog.get(line.sku, {}).get("category")
+    return sorted(sku for sku, product in catalog.items()
+                  if sku != line.sku and product["status"] == "active"
+                  and (not category or product.get("category") == category))
+
+
+def _reduced_quantity(line, product, share, *, minimum):
+    lower = decimal_value(product.get("min_qty") or 0, "минимальная партия")
+    if lower > 0:
+        lower = pricing_quantity(lower, product["unit"], line.unit)
+    scaled = line.quantity * share
+    if line.unit == "pcs":
+        lower = max(Decimal(1), lower.to_integral_value(rounding=ROUND_CEILING))
+        scaled = scaled.to_integral_value(rounding=ROUND_DOWN)
+    else:
+        # Keep a readable quantity, including when a small budget buys less than one kg.
+        step = Decimal(1).scaleb(scaled.adjusted() - 2)
+        scaled = scaled.quantize(step, rounding=ROUND_DOWN)
+        lower = lower or step
+    quantity = lower if minimum else max(lower, scaled)
+    return replace(line, quantity=min(quantity, line.quantity))
+
+
+def _budget_orders(profile, order, request, calculation):
+    share = request.budget_limit / calculation.known_total
+    for minimum in (False, True):
+        reduced = tuple(_reduced_quantity(line, profile["catalog"][line.sku], share, minimum=minimum)
+                        for line in order.lines)
+        for i, line in enumerate(reduced):
+            if line != order.lines[i]:
+                yield replace(order, lines=order.lines[:i] + (line,) + order.lines[i + 1:])
+        yield replace(order, lines=reduced)
+    for i, line in enumerate(order.lines):
+        for sku in _replacement_skus(profile, line, request.lines[i]):
+            replacement = replace(line, sku=sku)
+            yield replace(order, lines=order.lines[:i] + (replacement,) + order.lines[i + 1:])
+            try:
+                smaller = _reduced_quantity(replacement, profile["catalog"][sku], share, minimum=True)
+            except (TypeError, ValueError):
+                continue
+            yield replace(order, lines=order.lines[:i] + (smaller,) + order.lines[i + 1:])
+
+
+def _order_changes(original, candidate, request):
+    changes = []
+
+    def record(path, before, after):
+        if before != after:
+            changes.append({"field_path": path, "before": before, "after": after})
+
+    record("/requested_discount_percent", original.requested_discount_percent, candidate.requested_discount_percent)
+    for i, (before, after) in enumerate(zip(original.lines, candidate.lines, strict=True)):
+        record(f"/lines/{i}/sku", before.sku, after.sku)
+        if before.quantity == after.quantity:
+            continue
+        field = "quantity_tons" if getattr(request.lines[i], "quantity_tons", None) is not None else "quantity"
+        cast = int if before.unit == "pcs" else str
+        record(f"/lines/{i}/{field}", cast(before.quantity), cast(after.quantity))
+    return changes
+
+
+def _cheaper_substitutions(original, proposal, calculation, priced):
+    """Compare gross prices per requested unit even when the proposed lot size changes."""
+    old_rows = {row["sku"]: row for row in calculation.lines}
+    new_rows = {row["sku"]: row for row in priced.lines}
+    for before, after in zip(original.lines, proposal.lines, strict=True):
+        if before.sku == after.sku:
+            continue
+        old, new = old_rows[before.sku], new_rows[after.sku]
+        old_qty = pricing_quantity(old["quantity"], old["quantity_unit"], before.unit)
+        new_qty = pricing_quantity(new["quantity"], new["quantity_unit"], before.unit)
+        if new["gross"] * old_qty >= old["gross"] * new_qty:
+            return False
+    return True
+
+
+def _available_skus(profile, order, i, request):
+    line = order.lines[i]
+    for sku in _replacement_skus(profile, line, request.lines[i]):
+        item = profile["catalog"][sku]
+        try:
+            dated_price(profile["prices"], item, sku, order.as_of)
+            quantity = pricing_quantity(line.quantity, line.unit, item["unit"])
+            check_stock(profile, order, {sku: quantity})
+        except ValueError:
+            continue
+        yield sku
+
+
+def _proposal_orders(profile, order, request, error, calculation, price_order):
+    if error.code == "DISCOUNT_EXCEEDED":
+        try:
+            automatic = price_order(profile, replace(order, requested_discount_percent=None))
+        except CalculationBlocked:
+            return
+        limit = min(row["available_discount_percent"] for row in automatic.lines)
+        yield replace(order, requested_discount_percent=limit)
+    elif error.code == "PRODUCT_NOT_FOUND":
+        missing = [i for i, line in enumerate(order.lines)
+                   if profile["catalog"].get(line.sku, {}).get("status") != "active"]
+        choices = [_available_skus(profile, order, i, request) for i in missing]
+        for skus in product(*choices):
+            lines = list(order.lines)
+            for i, sku in zip(missing, skus, strict=True):
+                lines[i] = replace(lines[i], sku=sku)
+            yield replace(order, lines=tuple(lines))
+    else:
+        yield from _budget_orders(profile, order, request, calculation)
+
+
+def _priced_proposals(profile, order, request, block, calculation, price_order):
+    proposals = _proposal_orders(profile, order, request, block, calculation, price_order)
+    best_order, best_price = order, calculation
+    while True:
+        start = best_order
+        found = False
+        seen = set()
+        for proposal in proposals:
+            if proposal == start:
+                continue
+            if calculation is not None:
+                if proposal.lines in seen:
+                    continue
+                seen.add(proposal.lines)
+            try:
+                priced = price_order(profile, proposal)
+            except CalculationBlocked:
+                continue
+            if calculation is not None and not _cheaper_substitutions(order, proposal, calculation, priced):
+                continue
+            if request.budget_limit is None or priced.known_total <= request.budget_limit:
+                found = True
+                yield proposal, priced
+            elif calculation is not None and priced.known_total < best_price.known_total:
+                best_order, best_price = proposal, priced
+        if found or best_order == start or len(order.lines) == 1:
+            return
+        # A multi-line budget can require several edits before any whole order fits.
+        proposals = _budget_orders(profile, best_order, request, best_price)
+
+
+def calculate_profile_order(profile, order, request, *, price_order=calculate):
+    """Return a calculation or an unpublished refusal with independently priced options."""
+    calculation = None
+    budget = request.budget_limit
+    try:
+        calculation = price_order(profile, order)
+    except CalculationBlocked as error:
+        if error.code not in {"PRODUCT_NOT_FOUND", "DISCOUNT_EXCEEDED"}:
+            raise
+        block = error
+    else:
+        # Pricing defines known_total as payable when confirmed, otherwise goods alone.
+        if budget is None or calculation.known_total <= budget:
+            return calculation
+        block = CalculationBlocked("BUDGET_EXCEEDED", "/budget_limit", "Стоимость заказа превышает бюджет.")
+
+    result = input_error_result(block, profile_mode=True)
+    result.update(alternatives=[], request_changes=[], budget_limit=budget)
+    if calculation is not None:
+        result.update(known_total=calculation.known_total, payable_total=calculation.payable_total,
+                      goods_total=calculation.goods_total, delivery=calculation.delivery)
+        result["remaining_questions"].extend(delivery_questions(calculation.delivery))
+    for proposal, priced in _priced_proposals(profile, order, request, block, calculation, price_order):
+        changes = _order_changes(order, proposal, request)
+        result["alternatives"].append({"lines": list(priced.lines), "goods_total": priced.goods_total,
+                                       "goods_vat": priced.goods_vat, "known_total": priced.known_total,
+                                       "payable_total": priced.payable_total, "delivery": priced.delivery,
+                                       "remaining_questions": delivery_questions(priced.delivery),
+                                       "request_changes": changes})
+        if len(result["alternatives"]) == 3:
+            break
+    if result["alternatives"]:
+        # The top-level changes describe the first option, never a mix of mutually exclusive choices.
+        result["request_changes"] = result["alternatives"][0]["request_changes"]
+        result["remaining_questions"][0]["question_ru"] = "Какой из рассчитанных вариантов вы согласуете?"
+    else:
+        result["error"] += " Среди проверенных изменений заказа нет варианта с подтверждёнными ценой и остатком в заданных пределах."
+    return result
+
+
 def run_company_profile(profile_dir: Path, source: str, output_dir: Path):
     """Route supported request formats using the caller-selected profile directory."""
     if not profile_dir.is_dir():
         raise ValueError("Укажите папку профиля в --profile.")
-    payload = json.loads(source)
+    payload = json.loads(source, parse_float=str)
     if not isinstance(payload, dict):
         raise TypeError("Запрос должен быть объектом JSON.")
     profile_dir = profile_dir.resolve()
@@ -355,10 +590,15 @@ def input_error_result(error, *, profile_mode=False, seafood_order=False):
     result = {"ok": False, "error_type": type(error).__name__, "error": message}
     if (profile_mode or seafood_order) and hasattr(error, "code") and hasattr(error, "path"):
         result.update(code=error.code, field_path=error.path)
-    if profile_mode:
+    if profile_mode or seafood_order:
         if isinstance(error, ValidationError):
-            errors = [("/" + "/".join(map(str, item["loc"])), "INVALID_INPUT",
-                       "Проверьте значение поля.") for item in error.errors()]
+            errors = []
+            for item in error.errors():
+                path = "/" + "/".join(map(str, item["loc"]))
+                question = "Проверьте значение поля."
+                if item["type"] == "seafood_quantity_missing":
+                    question = item["msg"]
+                errors.append((path, "INVALID_INPUT", question))
         else:
             errors = [(result.get("field_path", "/"), result.get("code", "INPUT_ERROR"), message)]
         result["remaining_questions"] = [
@@ -404,7 +644,7 @@ def main(argv: list[str] | None = None) -> int:
         result = input_error_result(error, profile_mode=args.profile is not None, seafood_order=args.seafood_order)
         code = 2
     else:
-        code = 0
+        code = 2 if result.get("ok") is False else 0
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     print(json.dumps(result, ensure_ascii=False, default=_json_default, allow_nan=False))

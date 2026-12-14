@@ -12,6 +12,23 @@ from kp_plugin.engine.catalog_units import (
 )
 
 
+def _eligible_discount_label(rule, containers, client_tenure_years):
+    conditions = rule.get("conditions", {})
+    rule_id = rule.get("id")
+    if not isinstance(conditions, dict):
+        raise TypeError(f"Некорректные условия скидки {rule_id}")
+    if rule.get("type") == "volume_containers":
+        minimum = decimal_value(conditions.get("min_containers", 5), "min_containers")
+        if containers >= minimum:
+            return f"{rule_id} (от 5 контейнеров)" if minimum == 5 else f"{rule_id} (минимум контейнеров: {minimum})"
+    elif rule.get("type") == "loyalty":
+        minimum = decimal_value(conditions.get("min_client_tenure_years", 1), "min_client_tenure_years")
+        if decimal_value(client_tenure_years, "стаж") >= minimum:
+            label = "стаж от 1 года" if minimum == 1 else f"стаж в годах от {minimum}"
+            return f"{rule_id} ({label})"
+    return None
+
+
 def calculate_offer(product_id, quantity_tons, catalog, prices, rules, client_tenure_years=0, requested_discount=0, *, quantity_unit=None, destination=None, order_date=None):
     product = catalog.get(product_id)
     price_info = prices.get(product_id)
@@ -71,7 +88,7 @@ def calculate_offer(product_id, quantity_tons, catalog, prices, rules, client_te
         }
 
     quantity_mass = pricing_quantity(quantity, catalog_unit, "t")
-    capacity = Decimal(product['container_capacity_tons'])
+    capacity = Decimal(str(product['container_capacity_tons']))
 
     containers = math.floor(quantity_mass / capacity)
     pickup_tons = quantity_mass - (containers * capacity)
@@ -84,19 +101,18 @@ def calculate_offer(product_id, quantity_tons, catalog, prices, rules, client_te
         discount_percent = Decimal(0)
     else:
         for rule in rules['discounts']['rules']:
-            rule_type = rule.get('type')
-            rule_id = rule.get('id')
-
-            if 'percent' not in rule or not isinstance(rule['percent'], (int, float)):
+            if type(rule.get('percent')) not in (int, float, Decimal):
                 continue
 
             percent = Decimal(str(rule['percent'])) / Decimal(100)
 
             if percent > 0:
-                if rule_type == 'volume_containers' and containers >= 5:
-                    applicable_discounts.append((percent, f"{rule_id} (от 5 контейнеров)"))
-                elif rule_type == 'loyalty' and client_tenure_years >= 1:
-                    applicable_discounts.append((percent, f"{rule_id} (стаж от 1 года)"))
+                try:
+                    label = _eligible_discount_label(rule, containers, client_tenure_years)
+                except (ValueError, TypeError) as error:
+                    return f"Ошибка: {error}"
+                if label:
+                    applicable_discounts.append((percent, label))
 
         if applicable_discounts:
             applicable_discounts.sort(key=lambda x: x[0], reverse=True)
@@ -108,6 +124,8 @@ def calculate_offer(product_id, quantity_tons, catalog, prices, rules, client_te
     req_disc_decimal = Decimal(str(requested_discount)) / Decimal(100)
     if req_disc_decimal > discount_percent:
         return f"Ошибка: Запрошенная скидка {requested_discount}% превышает допустимый лимит ({discount_percent * 100}%)"
+    if req_disc_decimal > 0:
+        discount_percent = req_disc_decimal
 
     # M2: each following component uses the preceding rounded money values.
     r_base = money(base_amount)
@@ -135,7 +153,7 @@ def calculate_offer(product_id, quantity_tons, catalog, prices, rules, client_te
         "product_source": product['source_ref'],
         "price_source": price_info['source_ref'],
         "containers": containers,
-        "pickup_tons": float(pickup_tons),
+        "pickup_tons": pickup_tons,
         "base_amount": r_base,
         "discount_rule": applied_rule,
         "discount_amount": r_discount,

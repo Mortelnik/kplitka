@@ -1,0 +1,3 @@
+price_id,product_id,unit_price,unit,currency,vat_basis,valid_from,valid_to,source_ref,is_fictional
+DEMO-PRICE-01,DEMO-01,180.00,кг,RUB,not_applicable,2026-12-01,2026-12-31,Учебный прайс,да
+DEMO-PRICE-02,DEMO-02,210.00,кг,RUB,not_applicable,2026-12-01,2026-12-31,Учебный прайс,да

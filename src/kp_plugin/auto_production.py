@@ -1,7 +1,7 @@
 """Run an internal automotive draft using an Excel pilot profile and R2."""
 
 import json
-from collections import Counter
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -13,13 +13,15 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from kp_plugin.docgen.profile_offer import render_profile_offer
 from kp_plugin.docgen.summary import delivery_questions, profile_summary
-from kp_plugin.engine.pricing import Line, Order, calculate
+from kp_plugin.engine.pricing import CalculationBlocked, Line, Order, calculate
+from kp_plugin.production import calculate_profile_order
 from kp_plugin.profile.auto_xlsx import load_auto_profile
 
 
 class AutoLine(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     sku: str = Field(min_length=1)
+    category: str | None = None
     quantity: int = Field(gt=0)
 
 
@@ -30,18 +32,35 @@ class AutoInput(BaseModel):
     buyer: str = Field(min_length=1)
     destination: str | None = None
     requested_discount_percent: Decimal | None = Field(default=None, ge=0)
+    budget_limit: Decimal | None = Field(default=None, gt=0)
     lines: tuple[AutoLine, ...] = Field(min_length=1)
 
 
+def _price_auto(profile, order):
+    # Keep one priced row per SKU, but report errors against the original request.
+    grouped = {}
+    first_index = {}
+    for i, line in enumerate(order.lines):
+        first_index.setdefault(line.sku, i)
+        previous = grouped.get(line.sku)
+        grouped[line.sku] = replace(line, quantity=line.quantity + previous.quantity) if previous else line
+    try:
+        return calculate(profile, replace(order, lines=tuple(grouped.values())))
+    except CalculationBlocked as error:
+        if error.code == "PRODUCT_NOT_FOUND":
+            sku = tuple(grouped)[int(error.path.split("/")[2])]
+            raise CalculationBlocked(error.code, f"/lines/{first_index[sku]}/sku", str(error)) from error
+        raise
+
+
 def run_auto(request, output_dir, base_dir):
-    ordered = Counter()
-    for line in request.lines:
-        ordered[line.sku] += line.quantity
     profile_path = (base_dir / request.profile_xlsx).resolve()
     profile = load_auto_profile(profile_path)
-    order = Order(request.as_of, tuple(Line(sku, Decimal(quantity), "pcs") for sku, quantity in ordered.items()),
+    order = Order(request.as_of, tuple(Line(line.sku, Decimal(line.quantity), "pcs") for line in request.lines),
                   request.destination, request.requested_discount_percent)
-    calculation = calculate(profile.pricing, order)
+    calculation = calculate_profile_order(profile.pricing, order, request, price_order=_price_auto)
+    if isinstance(calculation, dict):
+        return calculation
     rows = [{**row, "quantity": int(row["quantity"]), "product": row["product_name"], "tax": row["vat"],
              "total": row["gross"], "product_source": row["source_refs"][0], "price_source": row["source_refs"][1],
              "discount_source": next((rule["source_ref"] for rule in row["eligible_discounts"]), None)}
@@ -53,7 +72,7 @@ def run_auto(request, output_dir, base_dir):
     summary = {
         "ok": True, "gate_status": "INTERNAL_DRAFT", "client_offer": False, "profile_version": profile.version,
         "profile_file": profile_path.name, "seller": profile.seller, "buyer": request.buyer, "as_of": request.as_of.isoformat(),
-        "destination": request.destination, "quantity_pcs": sum(ordered.values()), "lines": rows,
+        "destination": request.destination, "quantity_pcs": sum(line.quantity for line in request.lines), "lines": rows,
         "remaining_questions": delivery_questions(delivery),
         "goods_total": calculation.goods_total, "goods_vat": calculation.goods_vat, "delivery": delivery,
         "known_total": calculation.known_total, "payable_total": calculation.payable_total,

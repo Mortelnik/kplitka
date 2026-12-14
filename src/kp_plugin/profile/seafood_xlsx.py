@@ -8,6 +8,8 @@ from kp_plugin.engine.catalog_units import decimal_value, unit_code
 from kp_plugin.engine.order_calculation import OrderBlocked
 from kp_plugin.profile.pilot_xlsx import read_pilot_sheets, table_records, workbook_date
 from kp_plugin.profile.pricing_rules import vat_basis, workbook_rules
+from kp_plugin.profile.seller import seller_from_workbook
+from kp_plugin.profile.validator import seller_name_conflict
 
 SHEETS = ("Каталог", "Прайс", "Остатки", "Правила и поставка")
 
@@ -50,6 +52,13 @@ def import_seafood(content, folder):
     if len(content) > 16 * 1024 * 1024:
         raise ValueError("Размер профиля XLSX превышает 16 МБ")
     sheets, epoch = read_pilot_sheets(content, SHEETS)
+    policies = records(sheets["Правила и поставка"], "Условие", delivery_field,
+                       "Правила и поставка", ("key",))
+    fields = {row["key"]: row for row in policies}
+    seller_name = str(fields.get("Название продавца", {}).get("value") or "").strip()
+    company = seller_from_workbook(content).get("company")
+    if conflict := seller_name_conflict(seller_name, company):
+        raise ValueError(f"/seller/company — {conflict}")
 
     def source(sheet, number, row):
         return f"profile.xlsx, {sheet}!{number}: {required(row, 'Источник')}"
@@ -110,11 +119,12 @@ def import_seafood(content, folder):
             raise ValueError(f"Артикул отсутствует в каталоге: {row['product_id']}")
     if len({row["warehouse"] for row in stocks}) != 1:
         raise ValueError("Профиль seafood поддерживает один склад")
-    policies = records(sheets["Правила и поставка"], "Условие", delivery_field,
-                       "Правила и поставка", ("key",))
-    fields = {row["key"]: row for row in policies}
     rules = workbook_rules(fields)
     rules["seafood_logistics"] = logistics(fields, epoch, catalog)
+    if seller_name:
+        rules["seller_name"] = seller_name
+    if company:
+        rules["seller"] = {"company": company}
     folder.mkdir()
     for filename, rows in (("catalog.csv", catalog), ("price.csv", prices), ("warehouse_stock.csv", stocks)):
         with (folder / filename).open("w", encoding="utf-8-sig", newline="") as stream:

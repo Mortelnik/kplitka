@@ -15,7 +15,7 @@ def read_rows(path):
         reader = csv.DictReader(stream)
         for row in reader:
             ref = row.get("source_ref")
-            if ref and not ref.startswith("profile.xlsx,"):
+            if ref and ref.strip() and not ref.startswith("profile.xlsx,"):
                 row["source_ref"] = f"{path.name}, строка {reader.line_num}: {ref}"
             yield row
 
@@ -49,6 +49,8 @@ def load_seafood_pricing(folder):
                         "max_qty": normalized_bound(row, "max_qty", unit),
                         "container_capacity_tons": row.get("container_capacity_tons"),
                         "season": row.get("season") or None}
+        if "is_fictional" in row:
+            catalog[sku]["is_fictional"] = row["is_fictional"]
     prices = {}
     for row in read_rows(folder / "price.csv"):
         sku = row["product_id"]
@@ -62,6 +64,8 @@ def load_seafood_pricing(folder):
                  **price_tax(row.get("vat_basis") or row.get("tax_included"), row.get("tax_rate"))}
         if row.get("vat_rate_percent") not in (None, ""):
             price["vat_rate_percent"] = row["vat_rate_percent"]
+        if "is_fictional" in row:
+            price["is_fictional"] = row["is_fictional"]
         prices.setdefault(sku, []).append(price)
     stocks = {}
     stock_path = folder / "warehouse_stock.csv"
@@ -76,10 +80,14 @@ def load_seafood_pricing(folder):
                 raise OrderBlocked("STOCK_UNKNOWN", f"/data/stocks/{sku}", "Проверьте идентификатор складской записи.")
             seen.add(key)
             unit = catalog[sku]["unit"]
-            stock = {"on_hand": normalized_bound({**row, "bounds_unit": "t"}, "on_hand_tons", unit),
+            stock = {"line_id": key,
+                     "on_hand": normalized_bound({**row, "bounds_unit": "t"}, "on_hand_tons", unit),
                      "reserved": normalized_bound({**row, "bounds_unit": "t"}, "reserved_other_tons", unit),
                      "saleability": row.get("saleability"), "source_ref": row.get("source_ref"),
                      "expires_on": row.get("expires_on"), "snapshot_date": row["actual_date"]}
+            if "is_fictional" in row:
+                stock["is_fictional"] = row["is_fictional"]
             stocks.setdefault(sku, []).append(stock)
+    seller = {"seller": rules["seller"]} if "seller" in rules else {}
     return {"catalog": catalog, "prices": prices, "stocks": stocks, "rules": rules,
-            "stock_policy": "employee_confirmation", "shipping_policy": "containers"}
+            "stock_policy": "employee_confirmation", "shipping_policy": "containers", **seller}

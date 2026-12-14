@@ -51,6 +51,12 @@ def profile_summary(summary, profile_dir, *, extra_sources=(), changes=(), assum
     for row in summary.get("lines", ()):
         sku = row["sku"]
         product_ids.add(sku)
+        refs = row.get("source_refs", ())
+        if catalog_ref := row.get("product_source") or (refs[0] if refs else None):
+            sources.append({"kind": "catalog", "product_id": sku, "source_ref": catalog_ref})
+        # Pricing emits catalog, price, stock evidence, then the optional category VAT rule.
+        for ref in refs[2 + len(row.get("stock_sources", ())):]:
+            sources.append({"kind": "vat", "product_id": sku, "source_ref": ref})
         for kind, field in (("price", "price_source"), ("stock", "stock_sources")):
             refs = row.get(field, ())
             for ref in (refs,) if isinstance(refs, str) else refs:

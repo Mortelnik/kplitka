@@ -15,6 +15,7 @@ from kp_plugin.production import input_error_result, run_company_profile
 
 CENT = Decimal("0.01")
 OUTCOMES = {"offer", "clarify", "refuse_with_alternatives"}
+CATEGORIES = ("ordinary", "incomplete", "conflict", "low_budget", "missing_product", "discount_exceeded")
 
 
 def load_cases(profiles, set_name):
@@ -36,6 +37,8 @@ def load_cases(profiles, set_name):
                     raise TypeError(f"{source.name}:{number}: требуется структурированный request.")
                 if "supported_complete" in case and type(case["supported_complete"]) is not bool:
                     raise ValueError(f"{source.name}:{number}: supported_complete должен быть булевым.")
+                if case.get("category") is not None and not isinstance(case["category"], str):
+                    raise ValueError(f"{source.name}:{number}: category должна быть строкой.")
                 totals = case.get("expected_totals", {})
                 if not isinstance(totals, dict):
                     raise TypeError(f"{source.name}:{number}: expected_totals должен быть объектом.")
@@ -94,13 +97,20 @@ def compare_totals(actual, expected):
             if field not in actual or not matches_money(actual[field], value)]
 
 
-def evaluate_case(profile, case, run_path):
+def run_case(profile, case, run_path):
     try:
-        result = run_company_profile(profile, json.dumps(case["request"], ensure_ascii=False), run_path)
+        return run_company_profile(profile, json.dumps(case["request"], ensure_ascii=False), run_path)
     except (ValidationError, OrderBlocked) as error:
-        result = input_error_result(error, profile_mode=True)
+        return input_error_result(error, profile_mode=True)
     except (OSError, ValueError, TypeError, KeyError) as error:
-        return {"actual_outcome": "error", "passed": False, "error_type": type(error).__name__}
+        return {"ok": False, "error_type": type(error).__name__, "error": str(error)}
+
+
+def evaluate_case(profile, case, run_path):
+    return evaluate_result(case, run_case(profile, case, run_path))
+
+
+def evaluate_result(case, result):
 
     remaining_questions = result.get("remaining_questions", ())
     questions = {question["field_path"] for question in remaining_questions}
@@ -128,8 +138,64 @@ def evaluate_case(profile, case, run_path):
               and (outcome != "offer" or bool(expected_totals)))
     return {"actual_outcome": outcome, "passed": passed, "total_differences": differences,
             "blocking_code": result.get("code"),
-            "error_type": result.get("error_type"), "remaining_questions": list(remaining_questions),
-            "missing_clarifications": missing, "product_match": product_match}
+            "error_type": result.get("error_type"), "error": result.get("error"),
+            "remaining_questions": list(remaining_questions), "missing_clarifications": missing,
+            "product_match": product_match, "actual_product_ids": sorted(calculated_products - {None}),
+            "expected_product_ids": expected_products, "expected_totals": expected_totals,
+            "actual_totals": goods}
+
+
+def supported_complete(case):
+    return case.get("supported_complete", case["expected_outcome"] == "offer")
+
+
+def counts(records):
+    complete = [record for record in records if record["supported_complete"]]
+    passed = sum(record["passed"] and record["actual_outcome"] == "offer" for record in complete)
+    return {"passed_complete": passed, "complete": len(complete),
+            "passed_all": sum(record["passed"] for record in records), "total": len(records)}
+
+
+def failures(record):
+    reasons = []
+    if record["actual_outcome"] != record["expected_outcome"]:
+        reasons.append(f"исход {record['actual_outcome']} вместо {record['expected_outcome']}")
+    if record["blocking_code"] or record["error_type"]:
+        reasons.append(f"диагностика {record['blocking_code'] or record['error_type']}")
+    for field in record["total_differences"]:
+        actual = record["actual_totals"].get(field)
+        expected = record["expected_totals"][field]
+        reasons.append(f"{field} = {actual}, эталон {expected}")
+    if not record["product_match"]:
+        reasons.append(f"SKU {record['actual_product_ids']}, эталон {record['expected_product_ids']}")
+    if record["missing_clarifications"]:
+        reasons.append("нет уточнений " + ", ".join(record["missing_clarifications"]))
+    if record["supported_complete"] and record["actual_outcome"] != "offer":
+        reasons.append("на поддерживаемый полный запрос КП не сформировано")
+    return reasons
+
+
+def markdown_report(summary):
+    status = "достигнут" if summary["meets_target"] else "не достигнут"
+    share = (f"{summary['passed_complete'] / summary['complete']:.1%}" if summary["complete"] else "не вычисляется")
+    lines = [f"# Контрольный прогон {summary['set']}", "",
+             f"Полные запросы с корректным КП: {summary['passed_complete']}/{summary['complete']} ({share}).",
+             f"Все сценарии: {summary['passed_all']}/{summary['total']}. Порог ≥ 80% {status}.", "",
+             "В числитель полных запросов входят только КП, прошедшие сверку исхода, SKU, сумм и уточнений.", ""]
+    for title, groups in (("Профили", summary["profiles"]), ("Категории", summary["categories"])):
+        lines += [f"## {title}", "", "| Группа | Полные запросы | Все сценарии |", "|---|---:|---:|"]
+        for label, totals in groups.items():
+            lines.append(f"| {label} | {totals['passed_complete']}/{totals['complete']} | "
+                         f"{totals['passed_all']}/{totals['total']} |")
+        lines.append("")
+    lines += ["## Причины расхождений", ""]
+    for record in summary["cases"]:
+        if not record["passed"] or (record["supported_complete"] and record["actual_outcome"] != "offer"):
+            lines.append(f"- `{record['profile']}/{record['id']}` ({record['category']}): "
+                         + "; ".join(failures(record)))
+    if lines[-1] == "":
+        lines.append("Расхождений нет.")
+    return "\n".join(lines) + "\n"
 
 
 def main():
@@ -150,21 +216,20 @@ def main():
     records = []
     for index, (profile, case) in enumerate(cases, 1):
         records.append({"id": case["id"], "profile": profile.name, "expected_outcome": case["expected_outcome"],
-                        "supported_complete": (case["expected_outcome"] == "offer"
-                                               or case.get("supported_complete", False)),
+                        "category": case.get("category") or "uncategorized",
+                        "supported_complete": supported_complete(case),
                         **evaluate_case(profile, case, output / f"case-{index}")})
-    complete = [record for record in records if record["supported_complete"]]
-    passed = sum(record["passed"] and record["actual_outcome"] == "offer" for record in complete)
-    denominator = len(complete)
-    meets_target = denominator > 0 and passed * 100 >= 80 * denominator
-    summary = {"set": args.set, "passed_complete": passed, "complete": denominator,
-               "meets_target": meets_target, "cases": records}
+    totals = counts(records)
+    meets_target = totals["complete"] > 0 and totals["passed_complete"] * 100 >= 80 * totals["complete"]
+    profiles = sorted({record["profile"] for record in records})
+    other_categories = sorted({record["category"] for record in records} - set(CATEGORIES))
+    summary = {"set": args.set, **totals, "meets_target": meets_target, "cases": records,
+               "profiles": {name: counts([r for r in records if r["profile"] == name]) for name in profiles},
+               "categories": {name: counts([r for r in records if r["category"] == name])
+                              for name in (*CATEGORIES, *other_categories)}}
     report = output / "report.json"
-    report.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
-    (output / "report.md").write_text(
-        f"# Контрольный прогон {args.set}\n\nПолные запросы с корректным КП: {passed}/{denominator}.\n",
-        encoding="utf-8",
-    )
+    report.write_text(json.dumps(summary, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+    (output / "report.md").write_text(markdown_report(summary), encoding="utf-8")
     print(report.resolve())
     return 0 if meets_target and all(record["passed"] for record in records) else 1
 

@@ -177,7 +177,7 @@ def expiry(issued_on):
     return day.isoformat()
 
 
-def calculate_order(profile, request, *, file_policy=None):
+def calculate_order(profile, request):
     """Calculate from schema-validated snapshots; raise OrderBlocked for unresolved facts."""
     products = unique_rows(profile["catalog"], "product_id", "/data/catalog")
     unique_rows(profile["prices"], "price_id", "/data/prices")
@@ -193,11 +193,8 @@ def calculate_order(profile, request, *, file_policy=None):
             raise OrderBlocked("UNCONFIRMED_FACT", "/data/lines", "Количество должно быть положительным.")
         ordered_quantities[line["product_id"]] += quantity
     total_mass = sum(ordered_quantities.values())
-    capacity = Decimal(25) if file_policy is None else file_policy["capacity"]
-    containers, remainder = divmod(total_mass, capacity)
-    pickup = remainder if file_policy is None or file_policy["remainder"] == "pickup" else None
-    if file_policy is not None and not file_policy["mixed_loading"] and len(ordered_quantities) > 1:
-        containers, remainder, pickup = None, None, None
+    capacity = Decimal(25)
+    containers, pickup = divmod(total_mass, capacity)
     small = total_mass <= 1
     order_date = request["order_date"]
     ordered = date.fromisoformat(order_date)
@@ -213,26 +210,21 @@ def calculate_order(profile, request, *, file_policy=None):
         stock, sources = available_stock(profile["stocks"], product_id, order_date, max_age_days=max_age_days)
         if quantity > stock:
             raise OrderBlocked("STOCK_INSUFFICIENT", "/data/stocks", "Суммарное количество SKU превышает доступный остаток.")
-        seasonal = file_policy is None and not small and ordered.month <= 6 and product["season"] < ordered.year and quantity == stock
+        seasonal = not small and ordered.month <= 6 and product["season"] < ordered.year and quantity == stock
         prepared[product_id] = (product, price, sources, seasonal)
-    loyalty = file_policy is None and loyalty_eligible(request, small)
+    loyalty = loyalty_eligible(request, small)
     lines = []
     rules = profile["rules_ref"]
     for line in request["lines"]:
         product, price, stock_sources, seasonal = prepared[line["product_id"]]
         rates = {"loyalty": 3 if loyalty else 0, "seasonal_full_stock": 3 if seasonal else 0,
-                     "volume": 5 if file_policy is None and containers >= 5 else 0}
+                     "volume": 5 if containers >= 5 else 0}
         loyalty_sources = [request["customer_card_ref"]] if loyalty else []
         sources = {"loyalty": [rules, *loyalty_sources], "seasonal_full_stock": [rules, *stock_sources], "volume": [rules]}
         lines.append(calculate_line(line, product, price, rates, sources, stock_sources))
     snapshot = json.dumps(profile, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
     profile_hash = sha256(snapshot.encode("utf-8")).hexdigest()
     version = f"{__version__}+profile.sha256.{profile_hash}"
-    if file_policy is not None:
-        from kp_plugin.engine.seafood_delivery import calculate_delivery
-
-        return {**calculate_delivery(lines, total_mass, capacity, containers, remainder, pickup, file_policy),
-                "implementation_version": version}
     costs = calculate_costs(request["logistics"], containers, rules)
     unknown = [cost["component"] for cost in costs if cost["state"] == "unknown"]
     request_hash = request["snapshot"]["sha256"]

@@ -1,61 +1,82 @@
-"""Profile tariff calculation for the file-based seafood order."""
+"""Fulfillment and profile tariffs for orders shipped in containers."""
 
 from datetime import date
 from decimal import Decimal
 
-from kp_plugin.engine.catalog_units import decimal_value, money
+from kp_plugin.engine.catalog_units import (
+    decimal_value,
+    money,
+    pricing_quantity,
+    vat_amounts,
+)
+from kp_plugin.engine.order_calculation import OrderBlocked
 
 
-def calculate_delivery(lines, mass, capacity, containers, remainder, pickup, policy):
-    from kp_plugin.engine.order_calculation import calculate_totals
-
-    sums = calculate_totals(lines, [])
-    goods = Decimal(sums["goods_gross"])
-    delivery = {"status": "requires_confirmation", "direction": policy["direction"],
+def seafood_shipping(rules, order, catalog, ordered):
+    logistics = rules.get("seafood_logistics", {})
+    capacities = logistics.get("capacity_tons_by_sku", {})
+    default_capacity = logistics.get("container_capacity_tons")
+    by_sku = {}
+    mass = {}
+    for sku, quantity in ordered.items():
+        product = catalog[sku]
+        raw = capacities.get(sku, product.get("container_capacity_tons") or default_capacity)
+        if raw in (None, ""):
+            raise OrderBlocked("RULE_REQUIRED", "/rules/seafood_logistics/container_capacity_tons",
+                               "Укажите вместимость контейнера для SKU или общую вместимость.")
+        capacity = decimal_value(raw, "вместимость контейнера")
+        if capacity <= 0:
+            raise OrderBlocked("RULE_INVALID", "/rules/seafood_logistics/container_capacity_tons",
+                               "Вместимость контейнера должна быть положительной.")
+        by_sku[sku] = capacity
+        mass[sku] = pricing_quantity(quantity, product["unit"], "t")
+    total = sum(mass.values())
+    capacity = next(iter(by_sku.values()))
+    containers = remainder = pickup = None
+    if len(ordered) == 1 or (order.mixed_loading and len(set(by_sku.values())) == 1):
+        containers, remainder = divmod(total, capacity)
+        pickup = remainder if order.remainder_pickup else None
+    direction, tariff = select_tariff(logistics, order.destination, order.as_of)
+    shipping_ready = containers is not None and (not remainder or pickup is not None)
+    delivery = {"status": "requires_confirmation", "direction": direction,
                 "full_containers": int(containers) if containers is not None else None,
                 "tariff": None, "amount": None, "gross": None,
                 "tax_status": "requires_confirmation", "vat": None,
-                "reason": "Тариф отсутствует или неоднозначен"}
-    shipping_ready = containers is not None and (not remainder or pickup is not None)
-    if not shipping_ready:
-        delivery["reason"] = "Условия отгрузки требуют согласования"
-    tariff = policy["tariff"]
+                "reason": "Тариф отсутствует или неоднозначен" if shipping_ready
+                else "Условия отгрузки требуют согласования"}
     if tariff is not None and containers is not None:
-        unit_amount = decimal_value(tariff["amount"], "тариф доставки")
-        basis = tariff["basis"]
-        units = containers if basis == "per_full_container" else 1
-        amount = money(unit_amount * units)
+        units = containers if tariff["basis"] == "per_full_container" else 1
+        amount = money(decimal_value(tariff["amount"], "тариф доставки") * units)
         delivery.update(tariff=tariff, amount=str(amount), billing_units=int(units))
-        tax_basis = tariff.get("vat_basis")
+        basis = tariff.get("vat_basis")
         raw_rate = tariff.get("vat_rate_percent")
-        if tax_basis == "not_applicable":
-            vat, gross = Decimal("0.00"), amount
-        elif tax_basis in ("included", "excluded") and raw_rate is not None:
-            rate = decimal_value(raw_rate, "ставка НДС доставки")
+        if basis == "not_applicable" or (basis in ("included", "excluded") and raw_rate is not None):
+            rate = Decimal(0) if basis == "not_applicable" else decimal_value(raw_rate, "ставка НДС доставки")
             if rate > 100:
-                raise ValueError("Ставка НДС доставки выше 100%")
-            vat = money(amount * rate / ((100 + rate) if tax_basis == "included" else 100))
-            gross = amount if tax_basis == "included" else amount + vat
-        else:
-            vat = gross = None
-        if gross is not None:
-            delivery.update(tax_status=tax_basis, vat=str(vat), gross=str(gross))
-        if shipping_ready:
-            delivery["status"] = "confirmed" if gross is not None else "requires_confirmation"
-            delivery["reason"] = None if gross is not None else "Уточнить НДС доставки"
-    payable = goods + Decimal(delivery["gross"]) if delivery["status"] == "confirmed" else None
-    return {
-        "lines": lines, "goods_total": str(goods), "goods_vat": sums["goods_vat"],
-        "total_quantity_tons": format(mass, "f"), "capacity_tons": format(capacity, "f"),
+                raise OrderBlocked("RULE_INVALID", "/rules/seafood_logistics/tariffs/vat_rate_percent",
+                                   "Ставка НДС доставки выше 100%.")
+            vat, gross = vat_amounts(amount, basis, rate)
+            delivery.update(tax_status=basis, vat=str(vat), gross=str(gross))
+            if shipping_ready:
+                delivery.update(status="confirmed", reason=None)
+        elif shipping_ready:
+            delivery["reason"] = "Уточнить НДС доставки"
+    threshold = logistics.get("small_wholesale_threshold_tons")
+    fulfillment = {
+        "total_quantity_tons": format(total, "f"),
+        "capacity_tons": format(capacity, "f") if len(set(by_sku.values())) == 1 else None,
         "full_containers": delivery["full_containers"],
         "remainder_tons": format(remainder, "f") if remainder is not None else None,
         "pickup_tons": format(pickup, "f") if pickup is not None else None,
         "shipping_status": "resolved" if shipping_ready else "requires_confirmation",
-        "delivery": delivery, "payable_total": str(payable) if payable is not None else None,
+        "small_wholesale": total <= decimal_value(threshold, "порог мелкого опта") if threshold is not None else None,
     }
+    return delivery, fulfillment
 
 
 def select_tariff(logistics, address, as_of):
+    if not address:
+        return None, None
     directions = {row["direction"] for row in logistics["destinations"]
                   if row["address"].strip().casefold() == address.strip().casefold()}
     if len(directions) != 1:

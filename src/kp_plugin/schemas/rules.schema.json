@@ -1,0 +1,110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Правила коммерческого предложения",
+  "type": "object",
+  "properties": {
+    "stock_max_age_days": {"type": ["integer", "null"], "minimum": 0},
+    "pricing": {
+      "type": "object",
+      "properties": {
+        "currency": {"type": "string", "minLength": 1},
+        "vat_by_category": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["basis", "source_ref"],
+            "properties": {
+              "basis": {"enum": ["included", "excluded", "not_applicable"]},
+              "rate_percent": {"$ref": "#/$defs/amount"},
+              "source_ref": {"$ref": "#/$defs/source"}
+            },
+            "if": {"properties": {"basis": {"enum": ["included", "excluded"]}}},
+            "then": {"required": ["rate_percent"]}
+          }
+        }
+      }
+    },
+    "discounts": {
+      "type": "object",
+      "properties": {
+        "mode": {"enum": ["best_one", "sum", "sum_capped"]},
+        "cap_percent": {"type": "number", "minimum": 0, "maximum": 100},
+        "rules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "type", "percent", "conditions", "source_ref"],
+            "properties": {
+              "id": {"type": "string", "minLength": 1},
+              "type": {"enum": ["unconditional", "volume_containers", "loyalty", "seasonal_full_stock"]},
+              "percent": {"type": "number", "minimum": 0, "maximum": 100},
+              "conditions": {"type": "object"},
+              "source_ref": {"$ref": "#/$defs/source"}
+            }
+          }
+        }
+      },
+      "if": {"required": ["mode"], "properties": {"mode": {"const": "sum_capped"}}},
+      "then": {"required": ["cap_percent"]}
+    },
+    "offer_validity_days": {"type": "integer", "minimum": 1},
+    "delivery_tariffs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["destination", "basis", "currency", "gross_amount", "valid_from", "valid_to", "source_ref"],
+        "properties": {
+          "destination": {"type": "string", "minLength": 1},
+          "basis": {"enum": ["per_order", "per_unit"]},
+          "currency": {"const": "RUB"},
+          "gross_amount": {"$ref": "#/$defs/amount"},
+          "valid_from": {"type": "string", "format": "date"},
+          "valid_to": {"type": "string", "format": "date"},
+          "source_ref": {"$ref": "#/$defs/source"}
+        }
+      }
+    },
+    "seafood_logistics": {
+      "type": "object",
+      "properties": {
+        "container_capacity_tons": {"$ref": "#/$defs/amount"},
+        "capacity_tons_by_sku": {"type": "object", "additionalProperties": {"$ref": "#/$defs/amount"}},
+        "small_wholesale_threshold_tons": {"$ref": "#/$defs/amount"},
+        "destinations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["address", "direction"],
+            "properties": {
+              "address": {"type": "string", "minLength": 1},
+              "direction": {"type": "string", "minLength": 1}
+            }
+          }
+        },
+        "tariffs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["direction"],
+            "properties": {
+              "direction": {"type": "string", "minLength": 1},
+              "basis": {"enum": ["per_order", "per_full_container"]},
+              "currency": {"type": "string", "minLength": 1},
+              "amount": {"$ref": "#/$defs/amount"},
+              "vat_basis": {"enum": ["included", "excluded", "not_applicable", null]},
+              "vat_rate_percent": {"anyOf": [{"$ref": "#/$defs/amount"}, {"type": "null"}]},
+              "valid_from": {"type": ["string", "null"], "format": "date"},
+              "valid_to": {"type": ["string", "null"], "format": "date"},
+              "source_ref": {"$ref": "#/$defs/source"}
+            }
+          }
+        }
+      },
+      "required": ["destinations", "tariffs"]
+    }
+  },
+  "$defs": {
+    "amount": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?$"},
+    "source": {"type": "string", "pattern": "\\S"}
+  }
+}

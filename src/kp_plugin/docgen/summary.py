@@ -1,4 +1,4 @@
-"""P3 protocol 2.0.0 service summary; it is not part of the customer document."""
+"""Service summaries for company profiles and protocol 2.0.0."""
 
 from __future__ import annotations
 
@@ -12,6 +12,64 @@ from kp_plugin.llm.protocol_v2 import (
 	make_envelope,
 	validate_envelope,
 )
+
+
+def delivery_questions(delivery):
+    if delivery["status"] not in {"requires_confirmation", "unknown"}:
+        return []
+    return [{
+        "id": "delivery-confirmation",
+        "field_path": "/delivery",
+        "question_ru": "Какие условия и стоимость доставки подтверждены?",
+        "reason": delivery.get("reason") or "Стоимость доставки не подтверждена.",
+        "blocking": True,
+    }]
+
+
+def profile_cases(profile_dir, skus):
+    path = profile_dir / "cases.md"
+    if not skus or not path.is_file():
+        return []
+    cases = []
+    title = None
+    for number, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
+        if line.startswith(("## ", "### ")):
+            title = (number, line.lstrip("# ").strip())
+        elif title and line.startswith("SKU:"):
+            linked_skus = {sku.strip() for sku in line.removeprefix("SKU:").split(",")}
+            if matched := sorted(skus & linked_skus):
+                locator, case_title = title
+                cases.append({"title": case_title, "product_ids": matched, "source_ref": f"cases.md, строка {locator}"})
+            title = None
+    return cases
+
+
+def profile_summary(summary, profile_dir, *, extra_sources=(), changes=(), assumptions=(), skus=()):
+    """Expose the facts and unresolved conditions behind a profile draft."""
+    sources = list(extra_sources)
+    product_ids = set(skus)
+    for row in summary.get("lines", ()):
+        sku = row["sku"]
+        product_ids.add(sku)
+        for kind, field in (("price", "price_source"), ("stock", "stock_sources")):
+            refs = row.get(field, ())
+            for ref in (refs,) if isinstance(refs, str) else refs:
+                sources.append({"kind": kind, "product_id": sku, "source_ref": ref})
+        for rule in row.get("eligible_discounts", ()):
+            if row["discount_amount"] > 0 and rule["rate_percent"] > 0:
+                sources.append({"kind": "discount", "product_id": sku, "source_ref": rule["source_ref"]})
+    delivery = summary["delivery"]
+    if ref := delivery.get("source_ref") or (delivery.get("tariff") or {}).get("source_ref"):
+        sources.append({"kind": "tariff", "source_ref": ref})
+    cases = profile_cases(profile_dir, product_ids)
+    sources.extend({"kind": "case", "source_ref": case["source_ref"]} for case in cases)
+    sources = list({json.dumps(item, ensure_ascii=False, sort_keys=True): item for item in sources}.values())
+    if delivery["status"] != "confirmed":
+        changes = [*changes, {"field_path": "/delivery", "status": "unconfirmed",
+                              "reason": delivery.get("reason") or "Стоимость доставки не подтверждена."}]
+    summary.update(sources=sources, case_refs=cases, assumptions=list(assumptions), request_changes=list(changes),
+                   unknown_conditions=[question["field_path"] for question in summary["remaining_questions"]
+                                       if question["blocking"]])
 
 
 def build_summary_envelope(document_data_envelope: dict[str, Any], *, meta: dict[str, Any],

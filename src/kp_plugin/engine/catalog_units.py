@@ -42,6 +42,15 @@ def money(value):
     return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
+def vat_amounts(amount, basis, rate):
+    if basis == "not_applicable":
+        return Decimal("0.00"), amount
+    if basis == "included":
+        return money(amount * rate / (100 + rate)), amount
+    vat = money(amount * rate / 100)
+    return vat, amount + vat
+
+
 def profile_delivery(tariffs, destination, order_date, quantity):
     """Use only the explicitly selected destination and current profile rates."""
     unknown = {
@@ -66,7 +75,8 @@ def profile_delivery(tariffs, destination, order_date, quantity):
         return unknown | {"reason": "Действующие тарифы конфликтуют"} if matches else unknown
     tariff = matches[0]
     if (tariff.get("currency") != "RUB" or tariff.get("basis") not in ("per_order", "per_unit")
-            or not tariff.get("source_ref") or tariff.get("gross_amount") is None):
+            or not tariff.get("source_ref") or tariff.get("gross_amount") is None
+            or (tariff["basis"] == "per_unit" and quantity is None)):
         return unknown
     amount = decimal_value(tariff["gross_amount"], "тариф доставки")
     factor = quantity if tariff["basis"] == "per_unit" else 1

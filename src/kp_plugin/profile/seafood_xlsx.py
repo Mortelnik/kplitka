@@ -5,7 +5,9 @@ import json
 from decimal import Decimal
 
 from kp_plugin.engine.catalog_units import decimal_value, unit_code
+from kp_plugin.engine.order_calculation import OrderBlocked
 from kp_plugin.profile.pilot_xlsx import read_pilot_sheets, table_records, workbook_date
+from kp_plugin.profile.pricing_rules import vat_basis, workbook_rules
 
 SHEETS = ("Каталог", "Прайс", "Остатки", "Правила и поставка")
 
@@ -68,23 +70,21 @@ def import_seafood(content, folder):
                 "category": required(row, "Категория"), "unit": unit,
                 "description": row.get("Фасовка") or "", "sale_unit": required(row, "Ед. продажи"),
                 "tons_per_sale_unit": row.get("Тонн в ед. продажи"),
-                "min_qty": row.get("Мин. партия, т"), "container_capacity_tons": row.get("Вместимость контейнера, т"),
+                "min_qty": row.get("Мин. партия, т"), "max_qty": row.get("Макс. партия, т"), "bounds_unit": "t",
+                "season": row.get("Сезон"), "container_capacity_tons": row.get("Вместимость контейнера, т"),
                 "status": "active" if status == "активен" else "inactive", "source_ref": source("Каталог", number, row)}
 
     def price(row, number):
         unit = unit_code(required(row, "Ед. цены"))
         amount = decimal_value(required(row, "Цена за единицу"), "цена")
-        rate = decimal_value(required(row, "Ставка НДС"), "ставка НДС")
+        rate = row.get("Ставка НДС")
         start, end = (workbook_date(row.get(field), epoch) for field in ("Действует с", "Действует по"))
         currency = required(row, "Валюта")
         if unit not in {"kg", "t"} or currency != "RUB" or amount <= 0 or start > end:
             raise ValueError("Проверьте единицу цены, валюту, сумму и период")
-        if rate not in {Decimal("0.10"), Decimal("0.22")}:
-            raise ValueError("Для расчёта seafood поддерживается НДС 10% или 22%")
-        if required(row, "НДС в цене").casefold() not in {"включён", "включен", "да"}:
-            raise ValueError("Расчёт seafood требует цены с включённым НДС")
         return {"product_id": required(row, "Артикул / ID"), "unit_price": amount, "unit": unit,
-                "tax_rate": rate, "tax_included": "да", "currency": currency, "valid_from": start, "valid_to": end,
+                "tax_rate": rate, "tax_included": vat_basis(row.get("НДС в цене")), "currency": currency,
+                "valid_from": start, "valid_to": end,
                 "source_ref": source("Прайс", number, row)}
 
     def stock(row, number):
@@ -102,7 +102,7 @@ def import_seafood(content, folder):
                 "source_ref": source("Остатки", number, row)}
 
     catalog = records(sheets["Каталог"], "Артикул", product, "Каталог", ("product_id",))
-    prices = records(sheets["Прайс"], "Артикул / ID", price, "Прайс", ("product_id",))
+    prices = records(sheets["Прайс"], "Артикул / ID", price, "Прайс", ("product_id", "valid_from", "valid_to"))
     stocks = records(sheets["Остатки"], "Артикул / ID", stock, "Остатки", ("product_id", "warehouse", "batch"))
     ids = {row["product_id"] for row in catalog}
     for row in prices + stocks:
@@ -112,21 +112,29 @@ def import_seafood(content, folder):
         raise ValueError("Профиль seafood поддерживает один склад")
     policies = records(sheets["Правила и поставка"], "Условие", delivery_field,
                        "Правила и поставка", ("key",))
-    delivery = logistics({row["key"]: row for row in policies}, epoch)
-    rules = {"pricing": {"currency": "RUB"}, "discounts": {"rules": []}, "seafood_logistics": delivery}
-    age = next((row for row in policies if row["key"] == "Максимальный возраст остатков, дней"), None)
-    if age is not None:
-        days = decimal_value(required(age, "value"), "возраст остатков")
-        if days < 0 or days != days.to_integral_value():
-            raise ValueError("Максимальный возраст остатков должен быть целым неотрицательным числом")
-        rules["stock_max_age_days"] = int(days)
+    fields = {row["key"]: row for row in policies}
+    rules = workbook_rules(fields)
+    rules["seafood_logistics"] = logistics(fields, epoch, catalog)
     folder.mkdir()
     for filename, rows in (("catalog.csv", catalog), ("price.csv", prices), ("warehouse_stock.csv", stocks)):
         with (folder / filename).open("w", encoding="utf-8-sig", newline="") as stream:
             writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
             writer.writeheader()
             writer.writerows(rows)
-    (folder / "rules.json").write_text(json.dumps(rules, ensure_ascii=False, indent=2), encoding="utf-8")
+    (folder / "rules.json").write_text(rules_json(rules), encoding="utf-8")
+
+
+def rules_json(value):
+    """Write numeric Excel rules without a binary floating-point conversion."""
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise ValueError("Число в правилах профиля должно быть конечным")
+        return format(value, "f")
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{rules_json(key)}: {rules_json(item)}" for key, item in value.items()) + "}"
+    if isinstance(value, list):
+        return "[" + ", ".join(map(rules_json, value)) + "]"
+    return json.dumps(value, ensure_ascii=False, allow_nan=False)
 
 
 def delivery_field(row, number):
@@ -134,20 +142,32 @@ def delivery_field(row, number):
             "source": row.get("Источник / кто подтвердил"), "number": number}
 
 
-def logistics(fields, epoch):
+def logistics(fields, epoch, catalog):
     values = {key: item["value"] for key, item in fields.items()}
-    capacity = decimal_value(required(values, "Вместимость контейнера, т"), "вместимость")
-    if capacity <= 0 or decimal_value(required(values, "Скидка, %"), "скидка") != 0:
-        raise ValueError("Нужны положительная вместимость и явно заданная скидка 0%")
-    result = {"container_capacity_tons": str(capacity), "destinations": [], "tariffs": []}
+    def rule(label, path):
+        if not str(values.get(label) or "").strip() and values.get(label) != 0:
+            raise OrderBlocked("RULE_REQUIRED", f"/rules/seafood_logistics/{path}", f"Заполните «{label}».")
+        return required(values, label)
+
+    result = {"destinations": [], "tariffs": []}
+    capacities = {product["product_id"]: str(product["container_capacity_tons"]) for product in catalog
+                  if product.get("container_capacity_tons") not in (None, "")}
+    if capacities:
+        result["capacity_tons_by_sku"] = capacities
+    if values.get("Вместимость контейнера, т") not in (None, "") or len(capacities) < len(catalog):
+        result["container_capacity_tons"] = rule("Вместимость контейнера, т", "container_capacity_tons")
+    threshold = values.get("Порог мелкого опта, т")
+    if threshold not in (None, ""):
+        result["small_wholesale_threshold_tons"] = str(threshold)
     if values.get("Тариф доставки, ₽") in (None, ""):
         return result
-    direction = required(values, "Направление доставки")
-    address = required(values, "Адрес доставки")
-    basis = required(values, "Базис тарифа")
+    direction = rule("Направление доставки", "tariffs/0/direction")
+    address = rule("Адрес доставки", "destinations/0/address")
+    basis = rule("Базис тарифа", "tariffs/0/basis")
     if basis not in {"per_order", "per_full_container"}:
         raise ValueError("Базис тарифа — per_order или per_full_container")
-    end = workbook_date(values.get("Тариф действует по"), epoch)
+    rule("Тариф действует по", "tariffs/0/valid_to")
+    end = workbook_date(values["Тариф действует по"], epoch)
     start_value = values.get("Тариф действует с")
     start = workbook_date(start_value, epoch) if start_value is not None else None
     if start is not None and start > end:

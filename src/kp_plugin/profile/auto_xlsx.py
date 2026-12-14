@@ -1,14 +1,13 @@
 """Map the automotive pilot workbook to the inputs of R2."""
 
 import hashlib
-import re
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal
 from pathlib import Path
 
 from kp_plugin.engine.catalog_units import decimal_value, unit_code
 from kp_plugin.profile.pilot_xlsx import read_pilot_sheets, table_records, workbook_date
+from kp_plugin.profile.pricing_rules import price_tax, workbook_rules
 from kp_plugin.profile.seller import seller_from_workbook
 
 POLICY_SHEET = "Правила и поставка"
@@ -18,10 +17,7 @@ SHEETS = ("Каталог", "Прайс", "Остатки", POLICY_SHEET)
 @dataclass(frozen=True)
 class AutoProfile:
     version: str
-    catalog: dict
-    prices: dict
-    available: dict
-    rules: dict
+    pricing: dict
     seller: dict[str, str]
 
 
@@ -74,17 +70,7 @@ def tariff_rows(rows, conditions, base):
     return result
 
 
-def template_discount(conditions):
-    row, condition = conditions.get("Условия и предел скидок", (None, {}))
-    value = condition.get("Значение")
-    matched = re.fullmatch(r"Скидка(?: в примере)?\s+([0-9]+(?:[.,][0-9]+)?)\s*%", str(value), re.IGNORECASE)
-    if not matched:
-        raise ValueError("Укажите явный процент скидки в строке «Условия и предел скидок»")
-    return {"percent": matched[1].replace(",", "."),
-            "source_ref": source(POLICY_SHEET, row, "условия скидки")}
-
-
-def load_auto_profile(path: Path, as_of: date, skus: set[str]):
+def load_auto_profile(path: Path):
     if path.suffix.casefold() != ".xlsx" or path.stat().st_size > 16 * 1024 * 1024:
         raise ValueError("Нужен файл учебного профиля XLSX размером до 16 МБ")
     content = path.read_bytes()
@@ -92,54 +78,35 @@ def load_auto_profile(path: Path, as_of: date, skus: set[str]):
     catalog_rows = index_skus(table_records(sheets["Каталог"], "Артикул / ID авто"))
     conditions = index_skus(table_records(sheets[POLICY_SHEET], "Условие"))
     catalog = {}
-    for sku in sorted(skus):
-        if sku not in catalog_rows:
-            raise ValueError(f"Автомобиль {sku} отсутствует в каталоге")
-        number, row = catalog_rows[sku]
+    for sku, (number, row) in catalog_rows.items():
         if unit_code(row.get("Ед. продажи")) != "pcs" or not row.get("Марка") or not row.get("Модель"):
             raise ValueError(f"Уточните автомобиль или единицу продажи: {sku}")
         name = " ".join(str(row[key]) for key in ("Марка", "Модель", "Комплектация") if row.get(key))
-        catalog[sku] = {"name": name, "unit": "pcs", "source_ref": source("Каталог", number, sku)}
+        status = str(row.get("Статус") or ("active" if "Статус" not in row else "")).strip().casefold()
+        catalog[sku] = {"name": name, "unit": "pcs", "category": row.get("Категория"),
+                        "status": {"активен": "active", "неактивен": "inactive"}.get(status, status),
+                        "min_qty": row.get("Мин. партия, шт."), "max_qty": row.get("Макс. партия, шт."),
+                        "source_ref": source("Каталог", number, sku)}
 
     prices = {}
     for number, row in table_records(sheets["Прайс"], "Артикул / ID"):
         sku = row["Артикул / ID"]
-        if sku not in skus:
-            continue
-        start = workbook_date(row["Действует с"], base)
-        end = workbook_date(row["Действует по"], base)
-        if start > end:
-            raise ValueError(f"Неверный период цены: {sku}")
-        if not start <= as_of <= end:
-            continue
-        if sku in prices or row["Валюта"] != "RUB" or unit_code(row["Ед. цены"]) != "pcs":
-            raise ValueError(f"Конфликт действующей цены, валюты или единицы: {sku}")
-        tax_basis = str(row["НДС в цене"]).strip().casefold()
-        if tax_basis == "не применяется" and row["Ставка НДС"] in (None, Decimal(0)):
-            tax_rate, tax_basis = Decimal(0), "нет"
-        else:
-            if tax_basis not in ("да", "нет"):
-                raise ValueError(f"Уточните налоговый базис: {sku}")
-            tax_rate = decimal_value(row["Ставка НДС"], "доля НДС")
-            if tax_rate > 1:
-                raise ValueError(f"Укажите ставку НДС в процентной ячейке: {sku}")
-        unit_price = decimal_value(row["Цена за единицу"], "цена за автомобиль")
-        if not unit_price or not row.get("Источник"):
-            raise ValueError(f"Уточните цену и её источник: {sku}")
-        prices[sku] = {"unit_price": str(unit_price), "unit": "pcs", "tax_rate": str(tax_rate),
-                       "tax_included": tax_basis, "source_ref": source("Прайс", number, row["Источник"])}
-    if set(prices) != skus:
-        raise ValueError("Для выбранных автомобилей нужны действующие цены")
+        price = {"unit_price": str(row["Цена за единицу"]) if row["Цена за единицу"] is not None else None,
+                 "unit": unit_code(row["Ед. цены"]), "currency": row["Валюта"],
+                 "valid_from": workbook_date(row["Действует с"], base).isoformat(),
+                 "valid_to": workbook_date(row["Действует по"], base).isoformat(),
+                 "source_ref": source("Прайс", number, row["Источник"]) if row.get("Источник") else None,
+                 **price_tax(row.get("НДС в цене"), row.get("Ставка НДС"))}
+        prices.setdefault(sku, []).append(price)
 
-    available = dict.fromkeys(skus, Decimal(0))
+    stocks = {}
     seen = set()
-    for _, row in table_records(sheets["Остатки"], "Артикул / ID"):
+    for number, row in table_records(sheets["Остатки"], "Артикул / ID"):
         sku = row["Артикул / ID"]
-        if sku not in skus or str(row["Статус"]).strip().casefold() != "в наличии":
+        if str(row["Статус"]).strip().casefold() != "в наличии":
             continue
-        if workbook_date(row["Актуально на"], base) != as_of:
-            continue
-        key = (sku, row["Площадка"])
+        snapshot = workbook_date(row["Актуально на"], base).isoformat()
+        key = (sku, row["Площадка"], snapshot)
         if key in seen or not row["Площадка"] or not row.get("Источник"):
             raise ValueError(f"Дублируется остаток или нет подтверждённой площадки: {sku}")
         seen.add(key)
@@ -147,9 +114,14 @@ def load_auto_profile(path: Path, as_of: date, skus: set[str]):
                                  for column in ("Всего, шт.", "Резерв, шт.", "Доступно, шт."))
         if any(value != value.to_integral_value() for value in (stock, reserved, free)) or stock - reserved != free:
             raise ValueError(f"Расходятся остатки и резервы: {sku}")
-        available[sku] += free
+        stocks.setdefault(sku, []).append({"snapshot_date": snapshot, "on_hand": str(stock), "reserved": str(reserved),
+                                          "availability_status": "in_stock",
+                                          "source_ref": source("Остатки", number, row["Источник"])})
 
-    return AutoProfile("sha256:" + hashlib.sha256(content).hexdigest(), catalog, prices, available,
-                       {"piece_discount": template_discount(conditions),
-                        "delivery_tariffs": tariff_rows(sheets[POLICY_SHEET], conditions, base)},
-                       seller_from_workbook(content))
+    rules = workbook_rules({label: {"number": number, "value": row.get("Значение")}
+                            for label, (number, row) in conditions.items()})
+    rules["delivery_tariffs"] = tariff_rows(sheets[POLICY_SHEET], conditions, base)
+    seller = seller_from_workbook(content)
+    return AutoProfile("sha256:" + hashlib.sha256(content).hexdigest(),
+                       {"catalog": catalog, "prices": prices, "stocks": stocks, "rules": rules,
+                        "stock_policy": "dated_workbook", "seller": seller}, seller)

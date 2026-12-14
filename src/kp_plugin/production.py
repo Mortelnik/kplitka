@@ -14,9 +14,10 @@ import shutil
 import sys
 import tempfile
 from copy import deepcopy
-from dataclasses import asdict, dataclass
-from datetime import date
+from dataclasses import asdict, dataclass, is_dataclass
+from datetime import date, timedelta
 from decimal import Decimal
+from enum import Enum
 from functools import partial
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -26,7 +27,9 @@ from docx import Document
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from kp_plugin.docgen.gate import draft_budget_overrun, generate_readable_internal_draft
+from kp_plugin.docgen.profile_offer import render_profile_offer
 from kp_plugin.docgen.seller import apply_seller
+from kp_plugin.docgen.summary import delivery_questions, profile_summary
 from kp_plugin.engine.calculation import calculate_offer
 from kp_plugin.llm.needs import NeedsExtractor
 from kp_plugin.llm.p2_adapter import P2Settings
@@ -34,6 +37,8 @@ from kp_plugin.llm.p4_catalog import load_p4_catalog
 from kp_plugin.orchestrator import Answer, run_flow
 from kp_plugin.profile.counterparties import confirmed_first_deal
 from kp_plugin.profile.loader import load_catalog, load_prices, load_rules
+from kp_plugin.profile.pilot_xlsx import read_pilot_sheets, table_records
+from kp_plugin.profile.pricing_rules import workbook_rules
 from kp_plugin.profile.seller import read_seller
 from kp_plugin.profile.validator import validate_profile
 
@@ -75,6 +80,12 @@ def _hash(path: Path) -> str:
 def _json_default(value):
     if isinstance(value, (Decimal, Path, date)):
         return str(value)
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, BaseModel):
+        return value.model_dump()
+    if is_dataclass(value) and not isinstance(value, type):
+        return asdict(value)
     raise TypeError(f"Unsupported JSON value: {type(value).__name__}")
 
 
@@ -82,7 +93,7 @@ def summarize_questions(flow):
     questions = []
     for question in flow.remaining_questions:
         prefix = f"/needs/positions/{question.position}" if question.position is not None else "/needs"
-        questions.append({**asdict(question), "field_path": f"{prefix}/{question.field_name}",
+        questions.append({"field_path": f"{prefix}/{question.field_name}",
                           "question_ru": question.question, "reason": "missing_data", "blocking": True})
     for problem in flow.assessment.problems:
         prefix = (f"/needs/positions/{problem.request_position}"
@@ -93,6 +104,79 @@ def summarize_questions(flow):
             questions.append({"field_path": field_path, "question_ru": question,
                               "reason": problem.response.reason.value, "blocking": True})
     return [{"id": f"question-{index}", **question} for index, question in enumerate(questions, 1)]
+
+
+def profile_expiry(folder, rules, as_of):
+    days = rules.get("offer_validity_days")
+    workbook = folder / "profile.xlsx"
+    if days is None and workbook.is_file():
+        sheet = "Правила и поставка"
+        try:
+            rows, _ = read_pilot_sheets(workbook.read_bytes(), (sheet,))
+        except ValueError as error:
+            if str(error) != f"Не найден лист «{sheet}»":
+                raise
+        else:
+            if any({"Условие", "Значение"} <= set(cells.values()) for _, cells in rows[sheet]):
+                entries = [row for _, row in table_records(rows[sheet], "Условие")
+                           if row["Условие"] == "Срок действия КП"]
+                if len(entries) == 1:
+                    validity = workbook_rules({"Срок действия КП": {"value": entries[0]["Значение"]}})
+                    days = validity.get("offer_validity_days")
+    return (as_of + timedelta(days=days)).isoformat() if type(days) is int and days > 0 else None
+
+
+def summarize_needs(summary, flow, folder):
+    sources = []
+    changes = []
+    for position in flow.selection.positions:
+        for candidate in position.candidates:
+            changes.extend(change.model_dump() for change in candidate.requirement_changes)
+        if not position.candidates and position.exclusion_reasons:
+            changes.append({"field_path": f"/needs/positions/{position.request_position}", "status": "unmet",
+                            "reasons": list(position.exclusion_reasons)})
+    sku = None
+    if flow.calculation.successful_calculation:
+        invocation = flow.calculation.invocation
+        sku = invocation.product_id
+        with (folder / "price.csv").open(encoding="utf-8-sig", newline="") as stream:
+            reader = csv.DictReader(stream)
+            for row in reader:
+                if (row.get("product_id") or "").strip() == sku:
+                    sources.append({"kind": "price", "product_id": sku,
+                                    "source_ref": f"price.csv, строка {reader.line_num}"})
+                    break
+    for binding in flow.assessment.bindings:
+        product = next((p for p in flow.assessment.profile.products if p.product_id == binding.product_id), None)
+        if product is not None:
+            sources.extend({"kind": "stock", "product_id": binding.product_id, "source_ref": ref.locator}
+                           for ref in product.stock_sources)
+    summary["remaining_questions"].extend(delivery_questions(summary["delivery"]))
+    goods = summary["calculation"]["total"] if sku else None
+    shipping = summary["delivery"]["input_amount"] if summary["delivery"]["status"] == "confirmed" else None
+    payable = Decimal(str(goods)) + Decimal(str(shipping)) if goods is not None and shipping is not None else None
+    summary.update(goods_total=goods, known_total=goods if payable is None else payable, payable_total=payable)
+    profile_summary(summary, folder, extra_sources=sources, changes=changes, skus=(sku,) if sku else (),
+                    assumptions=("Потребности переданы в структурированном виде.",))
+
+
+def render_needs_offer(flow, summary, request, folder, rules):
+    settings = flow.calculation.invocation.settings if flow.calculation.invocation else request.settings
+    view = {**summary, "as_of": request.as_of.isoformat(), "currency": settings.currency,
+            "destination": flow.needs.delivery_address, "deliver_by": flow.needs.desired_deadline,
+            "expires_on": profile_expiry(folder, rules, request.as_of)}
+    if flow.calculation.successful_calculation:
+        output = summary["calculation"]
+        invocation = flow.calculation.invocation
+        price = invocation.prices[invocation.product_id]
+        view.update(goods_total=output["total"], known_total=output["total"], goods_vat=output["tax"],
+                    lines=[{"sku": invocation.product_id, "product_name": output["product"],
+                            "quantity": invocation.quantity_tons, "quantity_unit": "t",
+                            "unit_price": price.get("unit_price_rub_per_t"), "unit": "t",
+                            "discount_amount": output["discount_amount"], "vat": output["tax"], "gross": output["total"]}])
+    if summary["delivery"]["status"] == "confirmed":
+        view["delivery"] = {**summary["delivery"], "amount": summary["delivery"]["input_amount"]}
+    render_profile_offer(view, flow.document, folder, task=request.raw_text)
 
 
 def run_production(request: ProductionInput, output_dir: Path, *, base_dir: Path, structured_questions: bool = False) -> dict:
@@ -157,8 +241,8 @@ def run_production(request: ProductionInput, output_dir: Path, *, base_dir: Path
             confirmed_sources=settings.input_sources, as_of=request.as_of,
             render_internal=partial(generate_readable_internal_draft, as_of=request.as_of, raw_text=request.raw_text),
         )
-        apply_seller(flow.document, seller)
         summary_path = flow.document.with_suffix(".json")
+        diagnostic_value = (lambda value: value) if structured_questions else str
         summary = {
             "ok": True,
             "document_path": str(published / flow.document.name),
@@ -192,10 +276,10 @@ def run_production(request: ProductionInput, output_dir: Path, *, base_dir: Path
             "diagnostics": {
                 "raw_request": flow.raw_text,
                 "initial_questions": [asdict(question) for question in flow.initial_questions],
-                "clarification_updates": [str(update) for update in flow.updates],
-                "extracted_needs": str(flow.extracted),
-                "selection_assessment": str(flow.assessment),
-                "calculation_trace": str(flow.calculation),
+                "clarification_updates": [diagnostic_value(update) for update in flow.updates],
+                "extracted_needs": diagnostic_value(flow.extracted),
+                "selection_assessment": diagnostic_value(flow.assessment),
+                "calculation_trace": diagnostic_value(flow.calculation),
             },
         }
         if seller:
@@ -204,6 +288,11 @@ def run_production(request: ProductionInput, output_dir: Path, *, base_dir: Path
             summary["counterparty"] = counterparty
         if (overrun := draft_budget_overrun(flow.decision, flow.raw_text)) is not None:
             summary["budget_overrun"] = overrun
+        if structured_questions:
+            render_needs_offer(flow, summary, request, folder, rules)
+            summarize_needs(summary, flow, folder)
+        else:
+            apply_seller(flow.document, seller)
         # No attestation is supplied: successful publication is not gate approval.
         with summary_path.open("x", encoding="utf-8") as stream:
             json.dump(summary, stream, ensure_ascii=False, indent=2, default=_json_default, allow_nan=False)
@@ -257,6 +346,28 @@ def run_company_profile(profile_dir: Path, source: str, output_dir: Path):
     return run_auto(AutoInput.model_validate_json(json.dumps(payload)), output_dir, profile_dir)
 
 
+def input_error_result(error, *, profile_mode=False, seafood_order=False):
+    message = (f"Missing required input field: {error.args[0]}"
+               if isinstance(error, KeyError) else str(error))
+    if profile_mode and isinstance(error, ValidationError):
+        fields = ["/".join(map(str, item["loc"])) for item in error.errors()]
+        message = "Проверьте поля запроса: " + ", ".join(field or "JSON" for field in fields)
+    result = {"ok": False, "error_type": type(error).__name__, "error": message}
+    if (profile_mode or seafood_order) and hasattr(error, "code") and hasattr(error, "path"):
+        result.update(code=error.code, field_path=error.path)
+    if profile_mode:
+        if isinstance(error, ValidationError):
+            errors = [("/" + "/".join(map(str, item["loc"])), "INVALID_INPUT",
+                       "Проверьте значение поля.") for item in error.errors()]
+        else:
+            errors = [(result.get("field_path", "/"), result.get("code", "INPUT_ERROR"), message)]
+        result["remaining_questions"] = [
+            {"id": f"blocking-{index}", "field_path": field, "reason": reason, "question_ru": question,
+             "blocking": True} for index, (field, reason, question) in enumerate(errors, 1)
+        ]
+    return result
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, required=True)
@@ -267,6 +378,8 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--auto-xlsx", action="store_true", help="Calculate an order from an automotive pilot workbook")
     mode.add_argument("--seafood-order", action="store_true", help="Calculate a seafood order from a company profile")
     args = parser.parse_args(argv)
+    if args.auto_xlsx or args.seafood_order:
+        print("Этот флаг устарел. Для заявки из профиля используйте --profile.", file=sys.stderr)
     try:
         source = args.input.read_text(encoding="utf-8-sig")
         base = args.input.resolve().parent
@@ -288,14 +401,7 @@ def main(argv: list[str] | None = None) -> int:
             request = ProductionInput.model_validate_json(source)
             result = run_production(request, args.output_dir, base_dir=base)
     except (OSError, ValueError, TypeError, ArithmeticError, KeyError, AttributeError, IndexError, csv.Error, BadZipFile, ET.ParseError) as error:
-        message = (f"Missing required input field: {error.args[0]}"
-                   if isinstance(error, KeyError) else str(error))
-        if args.profile is not None and isinstance(error, ValidationError):
-            fields = ["/".join(map(str, item["loc"])) for item in error.errors()]
-            message = "Проверьте поля запроса: " + ", ".join(field or "JSON" for field in fields)
-        result = {"ok": False, "error_type": type(error).__name__, "error": message}
-        if (args.profile is not None or args.seafood_order) and hasattr(error, "code") and hasattr(error, "path"):
-            result.update(code=error.code, field_path=error.path)
+        result = input_error_result(error, profile_mode=args.profile is not None, seafood_order=args.seafood_order)
         code = 2
     else:
         code = 0

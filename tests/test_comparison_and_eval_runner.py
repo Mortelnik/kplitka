@@ -5,6 +5,7 @@ from hashlib import sha256
 import pytest
 from docx import Document
 
+from kp_plugin.production import run_company_profile
 from kp_plugin.profile.pilot_xlsx import read_pilot_sheets, table_records
 from kp_plugin.profile.seller import read_seller
 from scripts import prepare_comparison, run_eval
@@ -148,6 +149,10 @@ def test_build_profiles_from_synthetic_supply(tmp_path):
         document = Document(folder / "template_kp.docx")
         assert [p.text for p in document.paragraphs].count("{{ offer_body }}") == 1
         assert document.sections[0].header.paragraphs[0].text == company
+        assert (folder / "counterparties.csv").is_file()
+        sample_request = (folder / "request.json").read_text(encoding="utf-8")
+        sample_result = run_company_profile(folder, sample_request, tmp_path / "install_check" / profile)
+        assert sample_result["ok"] is True
     with (target / "seafood/warehouse_stock.csv").open(encoding="utf-8-sig", newline="") as stream:
         stocks = list(csv.DictReader(stream))
     assert stocks[0]["saleability"] == "saleable"

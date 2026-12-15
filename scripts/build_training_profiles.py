@@ -14,6 +14,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 from docx import Document
 from docx.shared import Inches, Pt
 
+from kp_plugin.profile.counterparties import FIELDS as COUNTERPARTY_FIELDS
 from kp_plugin.profile.pilot_xlsx import read_pilot_sheets, table_records
 
 if __package__:
@@ -334,7 +335,10 @@ def auto_tables(source):
     headers = {"Каталог": "Артикул / ID авто", "Прайс": SKU_HEADER, "Остатки": SKU_HEADER}
     sheets, _ = read_pilot_sheets((source / "profile.xlsx").read_bytes(), headers)
     catalog, prices, stocks = (
-        index_rows(({**row, "Источник": f"Исходный учебный profile.xlsx, {name}!{number}"}
+        index_rows(({**row, "Источник": (
+            row["Источник"] if str(row.get("Источник") or "").startswith("Исходный учебный profile.xlsx,")
+            else f"Исходный учебный profile.xlsx, {name}!{number}"
+        )}
                     for number, row in table_records(sheets[name], header)), header)
         for name, header in headers.items()
     )
@@ -590,6 +594,25 @@ def write_stories(path, profile):
     path.write_text("\n\n".join(blocks) + "\n", encoding="utf-8")
 
 
+def write_counterparties(path):
+    write_csv(path, [{
+        "counterparty_id": "CP-DEMO-01",
+        "company": "Учебный контрагент (вымышлено)",
+        "inn": "0000000000",
+        "contact_name": "Не заполняется (вымышлено)",
+        "phone": PHONE,
+        "email": EMAIL,
+        "first_deal_on": "2024-06-01",
+        "last_deal_on": START,
+        "first_deal_confirmed": "да",
+        "source_ref": SYNTHETIC,
+    }])
+    assert tuple(COUNTERPARTY_FIELDS) == (
+        "counterparty_id", "company", "inn", "contact_name", "phone", "email",
+        "first_deal_on", "last_deal_on", "first_deal_confirmed", "source_ref",
+    )
+
+
 def write_formats(path, profile):
     seafood = profile == "seafood"
     rules = (
@@ -615,7 +638,8 @@ def write_formats(path, profile):
         f"КП действует {VALIDITY_DAYS} календарных дней. Суммы округляются до копеек.\n\n"
         f"{rules}\n\n"
         "`cases.md` описывает применение с привязкой к SKU. `template_kp.docx` содержит одну метку "
-        "`{{ offer_body }}` для вставки расчёта.\n\n"
+        "`{{ offer_body }}` для вставки расчёта. `request.json` содержит стартовую учебную заявку для "
+        "проверки установки по `INSTALL.md`, а `counterparties.csv` — учебную карточку контрагента.\n\n"
         "`requests/dev.jsonl` содержит по одному открытому сценарию в каждой строке UTF-8. "
         "`text` — исходная формулировка, `request` — структурированный ввод, `category` — группа проверки, "
         "`supported_complete` — принадлежность к знаменателю метрики полных запросов. "
@@ -651,7 +675,11 @@ def build_profiles(source, target):
             write_book(path / "profile.xlsx", sheets)
             write_template(path / "template_kp.docx", company)
             write_stories(path / "cases.md", profile)
+            write_counterparties(path / "counterparties.csv")
             write_formats(path / "FORMATS.md", profile)
+            (path / "request.json").write_text(
+                json_text(requests[0]["request"], indent=2) + "\n", encoding="utf-8",
+            )
             (path / "requests/dev.jsonl").write_text(
                 "".join(json_text(case) + "\n" for case in requests), encoding="utf-8",
             )
